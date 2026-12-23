@@ -27,7 +27,7 @@ concurrency:
 jobs:
   test:
     name: Quick test (NumPy ${{ matrix.numpy }})
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
@@ -50,7 +50,7 @@ jobs:
 
   build_sdist:
     name: Build and verify sdist
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
         with:
@@ -96,7 +96,7 @@ jobs:
 
   build_wheels:
     name: Wheels (${{ matrix.arch }})
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     needs: test
     strategy:
       fail-fast: false
@@ -129,7 +129,7 @@ jobs:
 
   test_wheels:
     name: Test wheel (${{ matrix.arch }}, Python ${{ matrix.python }}, NumPy ${{ matrix.numpy }})
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
     needs: build_wheels
     strategy:
       fail-fast: false
@@ -196,7 +196,7 @@ jobs:
 
   publish:
     name: Publish to ${{ inputs.target }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [build_sdist, test_wheels]
     if: github.event_name == 'workflow_dispatch' && inputs.publish == true
     environment: production
