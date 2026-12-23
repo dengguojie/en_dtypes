@@ -1,0 +1,246 @@
+name: Build and release
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Release version (for example, 0.0.5)"
+        required: true
+      publish:
+        description: "Upload artifacts after all checks pass"
+        type: boolean
+        default: false
+      target:
+        description: "Package repository"
+        type: choice
+        options:
+          - testpypi
+          - pypi
+        default: testpypi
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Quick test (NumPy ${{ matrix.numpy }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        numpy: ["1.26.4", "2.4.6"]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install test dependencies
+        run: python -m pip install "numpy==${{ matrix.numpy }}" pytest build
+      - name: Build and test
+        run: |
+          python -m pip install --no-build-isolation -e .
+          python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
+          python -m pytest -q --import-mode=importlib tests
+
+  build_sdist:
+    name: Build and verify sdist
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Build sdist
+        run: |
+          python -m pip install build
+          python -m build --sdist --outdir dist
+      - name: Verify sdist notices
+        working-directory: /tmp
+        run: |
+          python - <<'PY'
+          import glob
+          import tarfile
+          paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.tar.gz")
+          assert paths, "No sdist artifacts found"
+          for path in paths:
+            with tarfile.open(path, "r:gz") as archive:
+              names = set(archive.getnames())
+            for required in ("LICENSE", "LICENSE.eigen", "NOTICE"):
+              assert any(name.endswith(f"/{required}") for name in names), (
+                  path, required)
+            print(f"Verified notices in {path}")
+          PY
+      - name: Install and test sdist outside the source tree
+        working-directory: /tmp
+        run: |
+          python -m venv /tmp/sdist-check
+          /tmp/sdist-check/bin/python -m pip install "${{ github.workspace }}"/dist/en_dtypes-*.tar.gz
+          /tmp/sdist-check/bin/python -m pip install "numpy==2.4.6" pytest
+          /tmp/sdist-check/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
+          /tmp/sdist-check/bin/python -m pytest -q --import-mode=importlib "${{ github.workspace }}/tests"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: sdist
+          path: dist/en_dtypes-*.tar.gz
+          if-no-files-found: error
+          retention-days: 7
+
+  build_wheels:
+    name: Wheels (${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install cibuildwheel
+        run: python -m pip install cibuildwheel==2.23.3
+      - name: Build manylinux wheels
+        env:
+          CIBW_BUILD: cp38-manylinux_${{ matrix.arch }} cp39-manylinux_${{ matrix.arch }} cp310-manylinux_${{ matrix.arch }} cp311-manylinux_${{ matrix.arch }} cp312-manylinux_${{ matrix.arch }}
+          CIBW_TEST_REQUIRES: pytest
+          CIBW_TEST_COMMAND: python -m pytest -q --import-mode=importlib {project}/tests
+          CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
+          CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
+        run: python -m cibuildwheel --output-dir dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: dist/*.whl
+          if-no-files-found: error
+          retention-days: 7
+
+  test_wheels:
+    name: Test wheel (${{ matrix.arch }}, Python ${{ matrix.python }}, NumPy ${{ matrix.numpy }})
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
+    needs: build_wheels
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+        python: ["3.8", "3.9", "3.10", "3.11", "3.12"]
+        numpy: ["1.26.4", "2.0.2", "2.1.3", "2.2.6", "2.3.5", "2.4.6"]
+        exclude:
+          - {python: "3.8", numpy: "1.26.4"}
+          - {python: "3.8", numpy: "2.0.2"}
+          - {python: "3.8", numpy: "2.1.3"}
+          - {python: "3.8", numpy: "2.2.6"}
+          - {python: "3.8", numpy: "2.3.5"}
+          - {python: "3.8", numpy: "2.4.6"}
+          - {python: "3.9", numpy: "2.1.3"}
+          - {python: "3.9", numpy: "2.2.6"}
+          - {python: "3.9", numpy: "2.3.5"}
+          - {python: "3.9", numpy: "2.4.6"}
+          - {python: "3.10", numpy: "2.3.5"}
+          - {python: "3.10", numpy: "2.4.6"}
+        include:
+          - {arch: x86_64, python: "3.8", numpy: "1.24.4"}
+          - {arch: aarch64, python: "3.8", numpy: "1.24.4"}
+          - {arch: x86_64, python: "3.11", numpy: "1.25.2"}
+          - {arch: aarch64, python: "3.11", numpy: "1.25.2"}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: wheels-${{ matrix.arch }}
+          path: ${{ github.workspace }}/dist
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Verify wheel license files
+        working-directory: /tmp
+        run: |
+          python - <<'PY'
+          import glob
+          import zipfile
+          paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.whl")
+          assert paths, "No wheel artifacts found"
+          for path in paths:
+            with zipfile.ZipFile(path) as archive:
+              names = set(archive.namelist())
+            for license_name in ("LICENSE", "LICENSE.eigen", "NOTICE"):
+              assert any(
+                  name.endswith(f".dist-info/licenses/{license_name}") or
+                  name.endswith(f".dist-info/{license_name}")
+                  for name in names), (path, license_name)
+            print(f"Verified licenses in {path}")
+          PY
+      - name: Install and test wheel outside the source tree
+        working-directory: /tmp
+        run: |
+          cp_tag="cp$(python -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')"
+          python -m venv /tmp/wheel-test
+          /tmp/wheel-test/bin/python -m pip install "numpy==${{ matrix.numpy }}" pytest
+          /tmp/wheel-test/bin/python -m pip install --force-reinstall --no-deps "${{ github.workspace }}/dist"/en_dtypes-*-"${cp_tag}"-"${cp_tag}"-manylinux_*${{ matrix.arch }}*.whl
+          /tmp/wheel-test/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
+          /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib "${{ github.workspace }}/tests"
+
+  publish:
+    name: Publish to ${{ inputs.target }}
+    runs-on: ubuntu-latest
+    needs: [build_sdist, test_wheels]
+    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check release version
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
+        run: |
+          python - <<'PY'
+          import os
+          from pathlib import Path
+          import re
+          import tomllib
+          expected = os.environ["EXPECTED_VERSION"]
+          with open("pyproject.toml", "rb") as stream:
+              project = tomllib.load(stream)["project"]
+          actual = project["version"]
+          package_text = Path("en_dtypes/__init__.py").read_text()
+          package_version = re.search(
+              r'^__version__ = "([^"]+)"', package_text, re.MULTILINE).group(1)
+          if actual != expected or package_version != expected:
+              raise SystemExit(
+                  f"Version mismatch: pyproject={actual}, "
+                  f"package={package_version}, input={expected}")
+          print(f"Validated release version {actual}")
+          PY
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*"
+          path: dist
+          merge-multiple: true
+      - name: Check artifacts
+        run: |
+          python -m pip install twine
+          python -m twine check dist/*
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          repository-url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
+          packages-dir: dist/
+          skip-existing: true
+          verbose: true

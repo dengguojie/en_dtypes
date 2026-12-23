@@ -1,4 +1,6 @@
 # Copyright 2024 The en_dtypes Authors.
+# Copyright 2023 The ml_dtypes Authors.
+# Derived in part from the ml_dtypes project (see NOTICE).
 
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -22,6 +24,7 @@ from en_dtypes._en_dtypes_ext import float6_e2m3
 from en_dtypes._en_dtypes_ext import float6_e3m2
 from en_dtypes._en_dtypes_ext import float8_e8m0
 from en_dtypes._en_dtypes_ext import hifloat8
+from en_dtypes._en_dtypes_ext import complex32
 import numpy as np
 
 _float4_e2m1_dtype = np.dtype(float4_e2m1)
@@ -33,6 +36,8 @@ _float6_e3m2_dtype = np.dtype(float6_e3m2)
 _float8_e8m0_dtype = np.dtype(float8_e8m0)
 
 _hifloat8_type = np.dtype(hifloat8)
+
+_complex32_dtype = np.dtype(complex32)
 
 
 class _Float4E2m1MachArLike:
@@ -364,6 +369,9 @@ class finfo(np.finfo):  # pylint: disable=invalid-name,missing-class-docstring
     return obj
 
   def __new__(cls, dtype):
+    if (isinstance(dtype, str) and dtype == "complex32"
+        or dtype == _complex32_dtype):
+      return np.finfo(np.float16)
     if (isinstance(dtype, str) and dtype == "float4_e2m1" or dtype == _float4_e2m1_dtype):
       if _float4_e2m1_dtype not in cls._finfo_cache:
         cls._finfo_cache[_float4_e2m1_dtype] = (cls._float4_e2m1_finfo())

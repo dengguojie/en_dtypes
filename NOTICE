@@ -1,0 +1,89 @@
+en_dtypes third-party notices
+=============================
+
+ml_dtypes
+---------
+
+Project URL: https://github.com/jax-ml/ml_dtypes
+
+The en_dtypes distribution contains code derived from the ml_dtypes project.
+The following revisions identify the upstream sources used for the current
+complex32 work and for the historical complex implementation:
+
+  Current upstream revision (git rev-parse HEAD in ml_dtypes):
+    2bccc31997385b060825890aeb462a92a10841ba
+
+  Historical upstream revision:
+    c6e85107e74d18d451714c308adbbff60a19a805
+    Historical source: ml_dtypes/_src/custom_complex.h
+
+  Floating-point infrastructure reference:
+    48e22663b339273c6dd407b3423e4be6cdbbbf47
+    Historical source: ml_dtypes/_src/custom_float.h and related files
+
+Upstream copyright notices retained for the derived sources:
+
+  Copyright 2017 The ml_dtypes Authors
+  Copyright 2022 The ml_dtypes Authors
+  Copyright 2023 The ml_dtypes Authors
+  Copyright 2026 The ml_dtypes Authors
+  Copyright 2022 The TensorFlow Authors. All Rights Reserved.
+  Copyright 2024 The TensorFlow Authors. All Rights Reserved.
+  Copyright 2026 The TensorFlow Authors. All Rights Reserved.
+
+The referenced ml_dtypes sources are licensed under the Apache License,
+Version 2.0 (Apache-2.0):
+
+  https://www.apache.org/licenses/LICENSE-2.0
+
+A copy of the Apache License, Version 2.0 is included in LICENSE. The
+en_dtypes modifications are distributed under the same license; the en_dtypes
+copyright notices remain in the source files.
+
+Derived sources and principal modifications
+-------------------------------------------
+
+complex32:
+
+  en_dtypes/include/complex_types.h is derived from
+  ml_dtypes/include/complex_types.h at the current upstream revision above.
+  en_dtypes/src/en_complex.h is derived from the historical
+  ml_dtypes/_src/custom_complex.h at the historical revision above and from
+  ml_dtypes/_src/complex.cc at the current upstream revision above.
+  en_dtypes/_complex.py is derived in part from ml_dtypes/__init__.py at the
+  current upstream revision above.
+
+  The en_dtypes adaptation uses the en_dtypes namespace and module interfaces,
+  keeps complex32 with two float16 components, and omits bcomplex32 and
+  ml_dtypes-only type traits. It uses standalone component storage and adds
+  layout checks and NumPy-compatible component-wise multiplication/division.
+  The scalar and array implementation was adapted to en_dtypes' legacy NumPy
+  1.x/2.x dtype registration, with en_dtypes-specific casts, arithmetic and
+  complex ufuncs, comparisons and sorting, byte swapping, dot accumulation,
+  and real/imag support.
+
+Existing float infrastructure:
+
+  en_dtypes/src/en_float.h and the associated existing custom floating-point
+  dtype support are derived from ml_dtypes' custom_float.h and related NumPy
+  dtype infrastructure. The en_dtypes adaptation renames the interfaces and
+  namespaces, supports en_dtypes' floating-point formats, and adapts scalar,
+  cast, array-function, ufunc, and dtype-registration code to this project.
+  The en_dtypes copyright and the upstream ml_dtypes copyright are both
+  retained in en_float.h.
+
+Additional derived infrastructure:
+  en_dtypes/src/dtypes.cc, common.h, numpy.h, numpy.cc, ufuncs.h, _finfo.py,
+  include/floatn.h, include/common_inc.h, and _complex.py contain code derived
+  in part from ml_dtypes. File-level notices preserve the relevant ml_dtypes
+  and TensorFlow copyright lines. These files adapt the corresponding
+  registration, numeric, conversion, ufunc, and real/imag infrastructure to
+  en_dtypes; they are not represented as independent clean-room
+  implementations.
+
+  include/floatn.h is additionally derived in part from
+  ml_dtypes/include/mxfloat.h, including MX float4/float6 layouts and
+  conversion logic.
+
+These notices describe provenance and modifications; they do not grant any
+rights beyond those provided by the applicable licenses.

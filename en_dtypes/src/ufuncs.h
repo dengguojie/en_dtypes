@@ -1,4 +1,6 @@
 /* Copyright 2024 The en_dtypes Authors.
+   Copyright 2022 The ml_dtypes Authors.
+   Derived in part from the ml_dtypes project (see NOTICE).
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -23,6 +25,7 @@ limitations under the License.
 
 #include <cmath>    // NOLINT
 #include <complex>  // NOLINT
+#include <cstring>  // NOLINT
 
 #include "src/common.h"  // NOLINT
 #include "include/floatn.h"
@@ -44,8 +47,10 @@ struct UnaryUFunc {
     const char* i0 = args[0];
     char* o = args[1];
     for (npy_intp k = 0; k < *dimensions; k++) {
-      auto x = *reinterpret_cast<const typename TypeDescriptor<InType>::T*>(i0);
-      *reinterpret_cast<typename TypeDescriptor<OutType>::T*>(o) = Functor()(x);
+      typename TypeDescriptor<InType>::T x;
+      std::memcpy(&x, i0, sizeof(x));
+      const auto result = Functor()(x);
+      std::memcpy(o, &result, sizeof(result));
       i0 += steps[0];
       o += steps[1];
     }
@@ -65,10 +70,11 @@ struct UnaryUFunc2 {
     char* o0 = args[1];
     char* o1 = args[2];
     for (npy_intp k = 0; k < *dimensions; k++) {
-      auto x = *reinterpret_cast<const typename TypeDescriptor<InType>::T*>(i0);
-      std::tie(*reinterpret_cast<typename TypeDescriptor<OutType>::T*>(o0),
-               *reinterpret_cast<typename TypeDescriptor<OutType2>::T*>(o1)) =
-          Functor()(x);
+      typename TypeDescriptor<InType>::T x;
+      std::memcpy(&x, i0, sizeof(x));
+      auto results = Functor()(x);
+      std::memcpy(o0, &results.first, sizeof(results.first));
+      std::memcpy(o1, &results.second, sizeof(results.second));
       i0 += steps[0];
       o0 += steps[1];
       o1 += steps[2];
@@ -88,10 +94,11 @@ struct BinaryUFunc {
     const char* i1 = args[1];
     char* o = args[2];
     for (npy_intp k = 0; k < *dimensions; k++) {
-      auto x = *reinterpret_cast<const typename TypeDescriptor<InType>::T*>(i0);
-      auto y = *reinterpret_cast<const typename TypeDescriptor<InType>::T*>(i1);
-      *reinterpret_cast<typename TypeDescriptor<OutType>::T*>(o) =
-          Functor()(x, y);
+      typename TypeDescriptor<InType>::T x, y;
+      std::memcpy(&x, i0, sizeof(x));
+      std::memcpy(&y, i1, sizeof(y));
+      const auto result = Functor()(x, y);
+      std::memcpy(o, &result, sizeof(result));
       i0 += steps[0];
       i1 += steps[1];
       o += steps[2];
@@ -111,11 +118,12 @@ struct BinaryUFunc2 {
     const char* i1 = args[1];
     char* o = args[2];
     for (npy_intp k = 0; k < *dimensions; k++) {
-      auto x = *reinterpret_cast<const typename TypeDescriptor<InType>::T*>(i0);
-      auto y =
-          *reinterpret_cast<const typename TypeDescriptor<InType2>::T*>(i1);
-      *reinterpret_cast<typename TypeDescriptor<OutType>::T*>(o) =
-          Functor()(x, y);
+      typename TypeDescriptor<InType>::T x;
+      typename TypeDescriptor<InType2>::T y;
+      std::memcpy(&x, i0, sizeof(x));
+      std::memcpy(&y, i1, sizeof(y));
+      const auto result = Functor()(x, y);
+      std::memcpy(o, &result, sizeof(result));
       i0 += steps[0];
       i1 += steps[1];
       o += steps[2];

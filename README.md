@@ -1,6 +1,6 @@
 # en_dtypes
 
-`en_dtypes` is a stand-alone implementation of several Experimental NumPy dtype Extensions used in machine learning libraries, including:
+`en_dtypes` is a stand-alone package of Experimental NumPy dtype Extensions used in machine learning libraries. It contains code derived from ml_dtypes and includes:
 
 - [Microscaling (MX)-compliant data formats](https://www.opencompute.org/documents/ocp-microscaling-formats-mx-v1-0-spec-final-pdf):
   * `float4_e2m1`
@@ -10,6 +10,8 @@
   * `float8_e8m0`
 - [Ascend HiFloat8](https://arxiv.org/pdf/2409.16626):
   * `hifloat8`
+- 32-bit complex floating point with float16 components:
+  * `complex32`
 
 See below for specifications of these number formats.
 
@@ -35,6 +37,9 @@ pip3 install .
 array([0, 0, 0, 0], dtype=float4_e2m1)
 >>> np.zeros(4, dtype=hifloat8)
 array([0, 0, 0, 0], dtype=hifloat8)
+>>> from en_dtypes import complex32
+>>> np.array([1 + 2j, 3 + 4j], dtype=complex32)
+array([(1+2j), (3+4j)], dtype=complex32)
 ```
 
 ## Microscaling (MX)-compliant data formats
@@ -102,7 +107,45 @@ HiFloat8 is a 8-bit floating point format used in Ascend devices. It has the fol
   * Infinity is `0bS'11'0111'1`
   * NaN is `0b1'0000'000`
 
+## Complex data formats
+
+### `complex32`
+
+`complex32` is a 4-byte complex number composed of two IEEE `float16`
+values. The real component is stored first, followed by the imaginary
+component. Basic arithmetic is evaluated in `complex<float>` and quantized
+back to `complex32`; dot products use a `complex<double>` accumulator.
+
+The dtype supports casts to and from the built-in numeric types, complex
+ufuncs, comparisons, sorting, `argmax`/`argmin`, byte swapping, `arange`,
+`linspace`, and complex arguments to `arange`. Integer powers use integer
+exponentiation, including NumPy-compatible zero and negative-integer special
+cases.
+
+NumPy does not provide legacy hooks for every complex operation. Use
+`en_dtypes.real(x)` and `en_dtypes.imag(x)` to obtain writable component views,
+including for byte-swapped and strided arrays. Use these instead of relying on
+`x.real` and `x.imag` for `complex32` arrays.
+
+For accumulation and high-level operations such as norms, variances, and
+NaN-aware functions, use a wider dtype explicitly when needed:
+
+```python
+x64 = x.astype(np.complex64)
+np.sum(x64)
+np.linalg.norm(x64)
+np.var(x64)
+np.nansum(x64)
+```
+
+`matmul` currently promotes to `complex64` as well.
+
+`complex32` is not a built-in NumPy dtype. Some NumPy type-identification,
+buffer, promotion, and high-level APIs may still require an explicit cast to
+`complex64` or `complex128`. `bcomplex32` and DLPack registration are not
+included.
+
 ## License
 
-The `en_dtypes` source code is licensed under the Apache 2.0 license (see [LICENSE](LICENSE)). Pre-compiled wheels are built with the [EIGEN](https://eigen.tuxfamily.org/) project, which is released under the MPL 2.0 license (see [LICENSE.eigen](LICENSE.eigen)). Implemention is drawn on the [ml_dtypes](https://github.com/jax-ml/ml_dtypes) project, which is released under the Apache 2.0 license.
+The `en_dtypes` source code is licensed under the Apache 2.0 license (see [LICENSE](LICENSE)). Pre-compiled wheels are built with the [EIGEN](https://eigen.tuxfamily.org/) project, which is released under the MPL 2.0 license (see [LICENSE.eigen](LICENSE.eigen)). The `complex32` implementation and the existing floating-point dtype infrastructure are derived in part from [ml_dtypes](https://github.com/jax-ml/ml_dtypes), which is released under the Apache 2.0 license. See [NOTICE](NOTICE) for the upstream commits, copyright notices, and modification summaries.
 

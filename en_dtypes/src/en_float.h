@@ -1,4 +1,5 @@
 /* Copyright 2024 The en_dtypes Authors.
+   Copyright 2022 The ml_dtypes Authors
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -12,6 +13,15 @@ WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
 See the License for the specific language governing permissions and
 limitations under the License.
 ==============================================================================*/
+
+/*
+ * Derived from the ml_dtypes custom floating-point dtype infrastructure,
+ * including ml_dtypes/_src/custom_float.h.
+ *
+ * Modifications: adapted the upstream scalar, cast, array-function, and ufunc
+ * infrastructure to en_dtypes names, formats, and NumPy registration APIs.
+ * See NOTICE for the upstream project, licensing, and revision details.
+ */
 
 #ifndef EN_DTYPES_EN_FLOAT_H_
 #define EN_DTYPES_EN_FLOAT_H_

@@ -4,7 +4,7 @@ version = "0.0.4"
 description = "Experimental numpy dtypes"
 readme = "README.md"
 requires-python = ">=3.7"
-license = {text = "Appache-2.0"}
+license = {text = "Apache-2.0"}
 authors = [
     { name="dengguojie", email="denggj7@163.com"}
 ]
@@ -24,7 +24,7 @@ dependencies = [
 
 [project.urls]
 #homepage = ""
-#repository = ""
+repository = "https://github.com/dengguojie/en_dtypes"
 # Other: `documentation`, `changelog`
 
 [project.optional-dependencies]
@@ -48,7 +48,7 @@ pyink-use-majority-quotes = true
 [build-system]
 requires = [
     "numpy>=1.20",
-    "setuptools",
+    "setuptools>=67",
 ]
 build-backend = "setuptools.build_meta"
 

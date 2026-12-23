@@ -1,4 +1,7 @@
 /* Copyright 2024 The en_dtypes Authors.
+   Copyright 2022 The ml_dtypes Authors.
+   Copyright 2022 The TensorFlow Authors. All Rights Reserved.
+   Derived in part from the ml_dtypes project (see NOTICE).
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.

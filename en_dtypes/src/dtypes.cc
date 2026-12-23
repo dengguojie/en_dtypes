@@ -1,4 +1,6 @@
 /* Copyright 2024 The en_dtypes Authors.
+   Copyright 2017 The ml_dtypes Authors.
+   Derived in part from the ml_dtypes project (see NOTICE).
 
 Licensed under the Apache License, Version 2.0 (the "License");
 you may not use this file except in compliance with the License.
@@ -35,6 +37,8 @@ limitations under the License.
 #include "src/en_float.h"
 #include "include/floatn.h"
 #include "include/hifloat.h"
+#include "include/complex_types.h"
+#include "src/en_complex.h"
 
 namespace en_dtypes {
 
@@ -138,6 +142,21 @@ struct TypeDescriptor<float8_e8m0>
 };
 
 template <>
+struct TypeDescriptor<complex32>
+    : EnComplexType<complex32> {
+  typedef complex32 T;
+  static constexpr bool is_floating = false;
+  static constexpr bool is_integral = false;
+  static constexpr const char* kTypeName = "complex32";
+  static constexpr const char* kQualifiedTypeName = "en_dtypes.complex32";
+  static constexpr const char* kTpDoc =
+      "complex floating-point values with float16 components";
+  static constexpr char kNpyDescrKind = 'c';
+  static constexpr char kNpyDescrType = 'J';
+  static constexpr char kNpyDescrByteorder = '=';
+};
+
+template <>
 struct TypeDescriptor<hifloat8>
     : EnFloatType<hifloat8> {
   typedef hifloat8 T;
@@ -236,6 +255,10 @@ bool Initialize() {
     return false;
   }
 
+  if (!RegisterComplexDtype<complex32>(numpy.get())) {
+    return false;
+  }
+
   // Register casts between pairs of custom float dtypes.
   bool success = true;
   success &=
@@ -301,6 +324,12 @@ extern "C" EXPORT_SYMBOL PyObject* PyInit__en_dtypes_ext() {
   if (PyObject_SetAttrString(m.get(), "hifloat8",
                             reinterpret_cast<PyObject*>(
                                 TypeDescriptor<hifloat8>::type_ptr)) < 0) {
+    return nullptr;
+  }
+
+  if (PyObject_SetAttrString(m.get(), "complex32",
+                            reinterpret_cast<PyObject*>(
+                                TypeDescriptor<complex32>::type_ptr)) < 0) {
     return nullptr;
   }
 

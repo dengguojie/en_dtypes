@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+* Add `complex32`, a 4-byte complex dtype with two IEEE `float16` components.
+* Add complex casts, ufuncs, sorting, byte swapping, wide-accumulator dot
+  products, and component-aware real/imag and wide-precision accumulation
+  helpers.
 
 ## [0.0.4] - 2025-12-10
 * fix bug of coverting fp4 to float32.

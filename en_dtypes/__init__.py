@@ -22,6 +22,9 @@ __all__ = [
     "float6_e3m2",
     "float8_e8m0",
     "hifloat8",
+    "complex32",
+    "real",
+    "imag",
 ]
 
 from typing import Type
@@ -33,6 +36,9 @@ from en_dtypes._en_dtypes_ext import float6_e2m3
 from en_dtypes._en_dtypes_ext import float6_e3m2
 from en_dtypes._en_dtypes_ext import float8_e8m0
 from en_dtypes._en_dtypes_ext import hifloat8
+from en_dtypes._en_dtypes_ext import complex32
+from en_dtypes._complex import imag
+from en_dtypes._complex import real
 import numpy as np
 
 float4_e2m1: Type[np.generic]
@@ -44,6 +50,8 @@ float6_e3m2: Type[np.generic]
 float8_e8m0: Type[np.generic]
 
 hifloat8: Type[np.generic]
+
+complex32: Type[np.generic]
 
 
 del np, Type
