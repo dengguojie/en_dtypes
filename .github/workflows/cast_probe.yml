@@ -20,7 +20,7 @@ jobs:
       - name: Install implementations
         run: |
           python -m pip install --upgrade pip
-          python -m pip install "numpy==1.26.4" "ml_dtypes==0.7.0"
+          python -m pip install "numpy==2.0.2" "ml_dtypes==0.7.0"
           python -m pip install --no-build-isolation -e .
           python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.7.1+cpu"
       - name: Print cast results
