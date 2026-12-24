@@ -161,20 +161,50 @@ def test_builtin_cast_roundtrip(dtype):
       np.testing.assert_array_equal(converted, expected)
 
 
-@pytest.mark.parametrize("target", [np.int8, np.uint8, np.int64, np.uint64])
-def test_nonfinite_integer_cast_matches_cuda(target):
-  values = [np.nan, np.inf, -np.inf, 127.9, 128.0, -128.9, 300.0]
+@pytest.mark.parametrize("target", [
+    np.int8, np.uint8, np.int16, np.uint16,
+    np.int32, np.uint32, np.int64, np.uint64,
+])
+def test_integer_cast_matches_cuda(target):
+  values = [
+      -3.0 + 0.5j,
+      complex(np.nan, 1.0),
+      complex(np.inf, -2.0),
+      complex(-np.inf, 2.0),
+      127.9 + 3.5j,
+      128.0 - 4.5j,
+      -128.9 + 7.25j,
+      300.0 - 9.75j,
+      complex(1.0, np.nan),
+      complex(2.0, np.inf),
+      32768.0 + 11.0j,
+      40000.0 + 12.0j,
+      65504.0 + 13.0j,
+      -40000.0 + 14.0j,
+  ]
   x = np.array(values, dtype=C)
   with np.errstate(all="ignore"), pytest.warns(ComplexWarning):
     actual = x.astype(target)
-  # Expected values follow the H800 CUDA/PyTorch ComplexHalf conversion paths.
+  # All 112 expected values were measured with H800 CUDA/PyTorch ComplexHalf.
   int64 = np.iinfo(np.int64)
   uint64 = np.iinfo(np.uint64)
   expected_values = {
-      np.int8: [0, -1, 0, 127, -128, -128, 44],
-      np.uint8: [0, 255, 0, 127, 128, 128, 44],
-      np.int64: [int64.min, int64.max, int64.min, 127, 128, -128, 300],
-      np.uint64: [2**63, uint64.max, 0, 127, 128, 0, 300],
+      np.int8: [-3, 0, -1, 0, 127, -128, -128, 44,
+                1, 2, 0, 64, -32, -64],
+      np.uint8: [253, 0, 255, 0, 127, 128, 128, 44,
+                 1, 2, 0, 64, 224, 192],
+      np.int16: [-3, 0, -1, 0, 127, 128, -128, 300,
+                 1, 2, -32768, -25536, -32, 25536],
+      np.uint16: [0, 0, 65535, 0, 127, 128, 0, 300,
+                  1, 2, 32768, 40000, 65504, 0],
+      np.int32: [-3, 0, 2**31 - 1, -(2**31), 127, 128, -128, 300,
+                 1, 2, 32768, 40000, 65504, -40000],
+      np.uint32: [0, 0, 2**32 - 1, 0, 127, 128, 0, 300,
+                  1, 2, 32768, 40000, 65504, 0],
+      np.int64: [-3, int64.min, int64.max, int64.min, 127, 128, -128, 300,
+                 1, 2, 32768, 40000, 65504, -40000],
+      np.uint64: [0, 2**63, uint64.max, 0, 127, 128, 0, 300,
+                  1, 2, 32768, 40000, 65504, 0],
   }
   expected = np.array(expected_values[target], dtype=target)
   np.testing.assert_array_equal(actual, expected)
