@@ -120,7 +120,8 @@ The dtype supports casts to and from the built-in numeric types, complex
 ufuncs, comparisons, sorting, `argmax`/`argmin`, byte swapping, `arange`,
 `linspace`, and complex arguments to `arange`. Integer powers use integer
 exponentiation, including NumPy-compatible zero and negative-integer special
-cases.
+cases. Integer casts follow the CUDA/PyTorch `ComplexHalf` conversion model,
+including 64-bit NaN results and the `int64`-mediated `uint8` narrowing path.
 
 NumPy does not provide legacy hooks for every complex operation. Use
 `en_dtypes.real(x)` and `en_dtypes.imag(x)` to obtain writable component views,

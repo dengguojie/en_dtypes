@@ -1411,6 +1411,14 @@ template <typename To>
 To ConvertRealToInteger(float value) {
   static_assert(std::is_integral_v<To>);
   if (std::isnan(value)) {
+    // Match CUDA's float-to-integer conversion: NaN becomes zero for
+    // narrower results and 1<<63 for 64-bit integer results.
+    if constexpr (std::is_signed_v<To> && sizeof(To) == 8) {
+      return std::numeric_limits<To>::min();
+    }
+    if constexpr (std::is_unsigned_v<To> && sizeof(To) == 8) {
+      return To(1) << 63;
+    }
     return To(0);
   }
   if (std::isinf(value)) {
@@ -1424,9 +1432,9 @@ To ConvertRealToInteger(float value) {
     }
   }
   if constexpr (std::is_unsigned_v<To>) {
-    if (value < 0.0f) {
-      // Use a safe, deterministic conversion for negative values rather than
-      // following NumPy's lane-dependent unsigned wraparound behavior.
+    if (value < 0.0f && sizeof(To) > 1) {
+      // Wider unsigned CUDA conversions clamp negative values to zero. The
+      // uint8 path instead goes through int64 before narrowing to one byte.
       return To(0);
     }
   }

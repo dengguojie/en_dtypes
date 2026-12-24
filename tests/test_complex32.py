@@ -150,9 +150,11 @@ def test_builtin_cast_roundtrip(dtype):
     else:
       with pytest.warns(ComplexWarning):
         converted = source.astype(dtype)
-      if np.issubdtype(dtype, np.unsignedinteger):
-        # Negative finite values have deterministic zero semantics here;
-        # NumPy's corresponding result varies with the CPU implementation.
+      if dtype == np.uint8:
+        # CUDA/PyTorch routes float to uint8 through int64 before narrowing.
+        expected = np.array([1, 253], dtype=dtype)
+      elif np.issubdtype(dtype, np.unsignedinteger):
+        # Wider unsigned CUDA conversions clamp negative values to zero.
         expected = np.array([1, 0], dtype=dtype)
       else:
         expected = source.astype(np.complex64).real.astype(dtype)
@@ -160,20 +162,19 @@ def test_builtin_cast_roundtrip(dtype):
 
 
 @pytest.mark.parametrize("target", [np.int8, np.uint8, np.int64, np.uint64])
-def test_nonfinite_integer_cast_is_deterministic(target):
+def test_nonfinite_integer_cast_matches_cuda(target):
   values = [np.nan, np.inf, -np.inf, 127.9, 128.0, -128.9, 300.0]
   x = np.array(values, dtype=C)
   with np.errstate(all="ignore"), pytest.warns(ComplexWarning):
     actual = x.astype(target)
-  # Non-finite NumPy casts also vary by architecture. Keep the explicit
-  # complex32 contract instead of reproducing those platform-dependent values.
+  # Expected values follow the H800 CUDA/PyTorch ComplexHalf conversion paths.
   int64 = np.iinfo(np.int64)
   uint64 = np.iinfo(np.uint64)
   expected_values = {
       np.int8: [0, -1, 0, 127, -128, -128, 44],
-      np.uint8: [0, 255, 0, 127, 128, 0, 44],
-      np.int64: [0, int64.max, int64.min, 127, 128, -128, 300],
-      np.uint64: [0, uint64.max, 0, 127, 128, 0, 300],
+      np.uint8: [0, 255, 0, 127, 128, 128, 44],
+      np.int64: [int64.min, int64.max, int64.min, 127, 128, -128, 300],
+      np.uint64: [2**63, uint64.max, 0, 127, 128, 0, 300],
   }
   expected = np.array(expected_values[target], dtype=target)
   np.testing.assert_array_equal(actual, expected)
@@ -585,12 +586,14 @@ def test_sum_helper_preserves_other_dtype():
   assert cplx.sum(np.array([1, 2], dtype=np.complex128)).dtype == np.complex128
 
 
-def test_unsigned_negative_cast_is_deterministically_zero():
+def test_unsigned_negative_cast_matches_cuda():
   for dtype in [np.uint8, np.uint16, np.uint32, np.uint64]:
     x = np.full(32, -1 + 0j, dtype=C)
     with np.errstate(all="ignore"), pytest.warns(ComplexWarning):
       result = x.astype(dtype)
-    np.testing.assert_array_equal(result, np.zeros(32, dtype=dtype))
+    expected_value = 255 if dtype == np.uint8 else 0
+    expected = np.full(32, expected_value, dtype=dtype)
+    np.testing.assert_array_equal(result, expected)
 
 
 def test_special_arithmetic_matches_complex64():
