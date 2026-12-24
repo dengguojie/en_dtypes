@@ -1,0 +1,70 @@
+name: Temporary x86 cast probe
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: true
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install implementations
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "numpy==1.26.4" "ml_dtypes==0.7.0"
+          python -m pip install --no-build-isolation -e .
+          python -m pip install --index-url https://download.pytorch.org/whl/cpu "torch==2.7.1+cpu"
+      - name: Print cast results
+        run: |
+          python - <<'PY'
+          import json
+          import platform
+          import warnings
+
+          import numpy as np
+          import en_dtypes as ed
+          import ml_dtypes as md
+          import torch
+
+          values = [-3.0, np.nan, np.inf, -np.inf,
+                    127.9, 128.0, -128.9, 300.0]
+          print("PLATFORM", platform.machine())
+          print("VERSIONS", np.__version__, ed.__version__,
+                md.__version__, torch.__version__)
+
+          def probe(label, array):
+            print("IMPLEMENTATION", label)
+            for name in ("int8", "uint8", "int64", "uint64"):
+              try:
+                with np.errstate(all="ignore"), warnings.catch_warnings():
+                  warnings.simplefilter("ignore")
+                  result = array.astype(getattr(np, name))
+                print(name, json.dumps(result.tolist()))
+              except Exception as error:
+                print(name, "ERROR", type(error).__name__, str(error))
+
+          probe("numpy.complex64", np.array(values, dtype=np.complex64))
+          probe("en_dtypes.complex32", np.array(values, dtype=ed.complex32))
+          probe("ml_dtypes.complex32", np.array(values, dtype=md.complex32))
+
+          print("IMPLEMENTATION torch.complex32")
+          tensor = torch.from_numpy(
+              np.array(values, dtype=np.complex64)).to(torch.complex32)
+          for name in ("int8", "uint8", "int64", "uint64"):
+            try:
+              with warnings.catch_warnings():
+                warnings.simplefilter("ignore")
+                result = tensor.to(getattr(torch, name))
+              print(name, json.dumps(result.tolist()))
+            except Exception as error:
+              print(name, "ERROR", type(error).__name__, str(error))
+          PY
