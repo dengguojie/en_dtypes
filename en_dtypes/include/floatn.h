@@ -101,7 +101,7 @@ class floatn_base {
     return ConvertTo<Eigen::half>(derived());
   }
   explicit EIGEN_DEVICE_FUNC operator bool() const {
-    return (rep() & abs_mask) != 0;
+    return (rep() & (sign_mask - 1)) != 0;
   }
 
   constexpr Derived operator-() const {
@@ -327,10 +327,12 @@ class float8_e8m0 : public floatn_base<8, float8_e8m0> {
   explicit EIGEN_DEVICE_FUNC float8_e8m0(T f)
       : float8_e8m0(ConvertFrom(f)) {}
   explicit EIGEN_DEVICE_FUNC operator bool() const {
-    return false;
+    // No zero supported in E8M0 format, so every value is truthy, including NaN.
+    return true;
   }
   constexpr float8_e8m0 operator-() const {
-    return Base::derived();
+    // No negative numbers supported in E8M0.
+    return float8_e8m0::FromRep(0xFF);
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC float8_e8m0
@@ -655,7 +657,7 @@ struct numeric_limits_float8_e8m0 : public numeric_limits_floatn_base {
   static inline constexpr const bool has_quiet_NaN = true;
   static inline constexpr const std::float_denorm_style has_denorm =
       std::denorm_absent;
-  static inline constexpr const bool has_signaling_NaN = true;
+  static inline constexpr const bool has_signaling_NaN = false;
 
  private:
   static inline constexpr const int kExponentBias = 127;

@@ -557,19 +557,6 @@ void NPyEnFloat_DotFunc(void* ip1, npy_intp is1, void* ip2, npy_intp is2,
 }
 
 template <typename T>
-int NPyEnFloat_CompareFunc(const void* v1, const void* v2, void* arr) {
-  T b1 = *reinterpret_cast<const T*>(v1);
-  T b2 = *reinterpret_cast<const T*>(v2);
-  if (b1 < b2) {
-    return -1;
-  }
-  if (b1 > b2) {
-    return 1;
-  }
-  return 0;
-}
-
-template <typename T>
 int NPyEnFloat_ArgMaxFunc(void* data, npy_intp n, npy_intp* max_ind,
                               void* arr) {
   const T* bdata = reinterpret_cast<const T*>(data);
@@ -936,7 +923,6 @@ bool RegisterFloatDtype(PyObject* numpy) {
   arr_funcs.nonzero = NPyEnFloat_NonZero<T>;
   arr_funcs.fill = NPyEnFloat_Fill<T>;
   arr_funcs.dotfunc = NPyEnFloat_DotFunc<T>;
-  arr_funcs.compare = NPyEnFloat_CompareFunc<T>;
   arr_funcs.argmax = NPyEnFloat_ArgMaxFunc<T>;
   arr_funcs.argmin = NPyEnFloat_ArgMinFunc<T>;
 

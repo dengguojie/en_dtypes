@@ -114,3 +114,42 @@ def test_float64_cast_preserves_subnormal_midpoint_side(
 ])
 def test_float64_e8m0_cast_preserves_truncation_and_bounds(value, expected_code):
   _check_float64_cast(en.float8_e8m0, value, expected_code)
+
+
+@pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)
+def test_logical_ufuncs_match_float64(dtype, bits):
+  codes = np.arange(1 << bits, dtype=np.uint8)
+  values = codes.view(dtype)
+  floats = values.astype(np.float64)
+  np.testing.assert_array_equal(np.logical_not(values), np.logical_not(floats))
+  for op in (np.logical_and, np.logical_or, np.logical_xor):
+    np.testing.assert_array_equal(
+        op(values[:, None], values[None, :]),
+        op(floats[:, None], floats[None, :]),
+        err_msg=f"{dtype.__name__}: {op.__name__}",
+    )
+
+
+def test_e8m0_unary_negative_returns_nan_for_every_encoding():
+  values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
+  negative = np.negative(values)
+  np.testing.assert_array_equal(
+      negative.view(np.uint8), np.full(256, 0xFF, dtype=np.uint8))
+
+
+def test_e8m0_sort_moves_initial_nan_to_end():
+  values = np.array([0xFF, 0x7F, 0x80, 0x00],
+                    dtype=np.uint8).view(en.float8_e8m0)
+  np.testing.assert_array_equal(
+      np.sort(values).view(np.uint8),
+      np.array([0x00, 0x7F, 0x80, 0xFF], dtype=np.uint8))
+
+
+@pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)
+def test_sort_matches_float64_including_nan(dtype, bits):
+  codes = np.arange(1 << bits, dtype=np.uint8)
+  values = codes.view(dtype)
+  floats = values.astype(np.float64)
+  shuffled = np.random.default_rng(1).permutation(values)
+  np.testing.assert_array_equal(
+      np.sort(shuffled).astype(np.float64), np.sort(floats))

@@ -303,7 +303,7 @@ struct numeric_limits_hifloat8 {
 
   static inline constexpr const bool is_iec559 = false;
   static inline constexpr const bool has_infinity = true;
-  static inline constexpr const bool has_signaling_NaN = true;
+  static inline constexpr const bool has_signaling_NaN = false;
 
   static inline constexpr const int digits = kMantissaBits + 1;
   static inline constexpr const int digits10 = Digits10FromDigits(digits);
