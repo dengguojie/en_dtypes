@@ -192,34 +192,6 @@ class hifloat8 {
   }
 
  private:
-  static EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC std::pair<uint8_t, uint8_t>
-  SignAndMagnitude(hifloat8 x) {
-    const uint8_t x_bits = x.rep();
-    const uint8_t x_abs_bits = x_bits ^ sign_mask;
-    const uint8_t x_sign = x_bits ^ x_abs_bits;
-    return {x_sign, x_abs_bits};
-  }
-
-  static EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int16_t
-  SignDotAndMagnitudeComplete(const uint8_t x_sign, const uint8_t x_abs_bits) {
-    uint8_t x_dot = x_abs_bits & 0x60;
-    uint8_t x_exp_sign = x_abs_bits & 0x10;
-    uint8_t x_exp_mantissa = x_abs_bits & 0x0F;
-    if (x_dot == 0) { // 0bS001 / 0bS0001 / 0bS0000
-      x_dot = x_abs_bits & 0x10;
-      x_exp_sign = 0;
-      x_exp_mantissa = x_abs_bits & 0x07;
-      if (x_dot == 0) { // 0bS0001 / 0bS0000
-        x_dot = x_abs_bits & 0x08;
-      } else { // 0bS001
-        x_exp_sign = (x_abs_bits & 0x08) << 1;
-      }
-    }
-    return ((x_dot << 1) | x_exp_mantissa) ^ (
-      static_cast<int16_t>(x_sign ^ (x_exp_sign << 3)) < 0 ? -1 : 0
-    );
-  }
-
   enum Ordering : int8_t {
     kLess = -1,
     kEquivalent = 0,
@@ -229,37 +201,20 @@ class hifloat8 {
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC friend Ordering Compare(
       const hifloat8& lhs, const hifloat8& rhs) {
-    // nan
     if (Eigen::numext::isnan(lhs) || Eigen::numext::isnan(rhs)) {
       return Ordering::kUnordered;
     }
-    // zero
-    auto [lhs_sign, lhs_mag] = SignAndMagnitude(lhs);
-    auto [rhs_sign, rhs_mag] = SignAndMagnitude(rhs);
-    if (lhs_mag == 0 && rhs_mag == 0) {
-      return Ordering::kEquivalent;
+    // Every HiFloat8 value is exactly representable as float. Comparing the
+    // decoded values keeps ordering independent of the variable-width encoding.
+    const float lhs_value = static_cast<float>(lhs);
+    const float rhs_value = static_cast<float>(rhs);
+    if (lhs_value < rhs_value) {
+      return Ordering::kLess;
     }
-
-    if (lhs_sign != rhs_sign) {
-      return lhs_sign == 0 ? Ordering::kGreater : Ordering::kLess;
+    if (lhs_value > rhs_value) {
+      return Ordering::kGreater;
     }
-
-    if (lhs_mag == rhs_mag) {
-      return Ordering::kEquivalent;
-    }
-
-    // inf: 0b0'11'0'111'1 = 0x6F
-    if (lhs_mag == 0x6F) {
-      return lhs_sign == 0 ? Ordering::kGreater : Ordering::kLess;
-    }
-    if (rhs_mag == 0x6F) {
-      return rhs_sign == 0 ? Ordering::kLess : Ordering::kGreater;
-    }
-
-    // others
-    int16_t lhs_twos_complement = SignDotAndMagnitudeComplete(lhs_sign, lhs_mag);
-    int16_t rhs_twos_complement = SignDotAndMagnitudeComplete(rhs_sign, rhs_mag);
-    return lhs_twos_complement < rhs_twos_complement ? Ordering::kLess : Ordering::kGreater;
+    return Ordering::kEquivalent;
   }
 
   uint8_t rep_;

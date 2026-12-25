@@ -1,0 +1,116 @@
+# Copyright 2026 The en_dtypes Authors.
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+
+import numpy as np
+import pytest
+
+import en_dtypes as en
+
+
+DTYPES_WITH_BITS = [
+    (en.float4_e2m1, 4),
+    (en.float4_e1m2, 4),
+    (en.float6_e2m3, 6),
+    (en.float6_e3m2, 6),
+    (en.float8_e8m0, 8),
+    (en.hifloat8, 8),
+]
+
+
+@pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)
+def test_comparisons_match_float64(dtype, bits):
+  codes = np.arange(1 << bits, dtype=np.uint8)
+  values = codes.view(dtype)
+  floats = values.astype(np.float64)
+  for op in (np.less, np.less_equal, np.greater,
+             np.greater_equal, np.equal, np.not_equal):
+    np.testing.assert_array_equal(
+        op(values[:, None], values[None, :]),
+        op(floats[:, None], floats[None, :]),
+        err_msg=f"{dtype.__name__}: {op.__name__}",
+    )
+
+
+@pytest.mark.parametrize("dtype,bits", [
+    (en.float8_e8m0, 8),
+    (en.hifloat8, 8),
+])
+def test_finite_sort_matches_float64(dtype, bits):
+  codes = np.arange(1 << bits, dtype=np.uint8)
+  values = codes.view(dtype)
+  floats = values.astype(np.float64)
+  finite = np.isfinite(floats)
+  shuffled = np.random.default_rng(0).permutation(values[finite])
+  np.testing.assert_array_equal(
+      np.sort(shuffled).astype(np.float64), np.sort(floats[finite]))
+
+
+def _as_code(value, dtype):
+  return int(np.asarray(value, dtype=dtype).reshape(1).view(np.uint8)[0])
+
+
+def _check_float64_cast(dtype, value, expected_code):
+  source = np.float64(value)
+  scalar = dtype(source)
+  array = np.array([source], dtype=np.float64).astype(dtype)
+  zero_dim = np.array(source, dtype=np.float64).astype(dtype)
+  assert _as_code(scalar, dtype) == expected_code
+  assert _as_code(array, dtype) == expected_code
+  assert _as_code(zero_dim, dtype) == expected_code
+
+
+@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code", [
+    (en.float4_e2m1, 1.25, 0x02, 0x02, 0x03),
+    (en.float4_e1m2, 1.125, 0x04, 0x04, 0x05),
+    (en.float6_e2m3, 1.0625, 0x08, 0x08, 0x09),
+    (en.float6_e3m2, 1.125, 0x0C, 0x0C, 0x0D),
+    (en.hifloat8, 1.0625, 0x08, 0x09, 0x09),
+])
+def test_float64_cast_preserves_midpoint_side(
+    dtype, midpoint, below_code, midpoint_code, above_code):
+  below = np.nextafter(np.float64(midpoint), np.float64(0.0))
+  above = np.nextafter(np.float64(midpoint), np.float64(np.inf))
+  _check_float64_cast(dtype, below, below_code)
+  _check_float64_cast(dtype, midpoint, midpoint_code)
+  _check_float64_cast(dtype, above, above_code)
+
+
+@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code", [
+    (en.float4_e2m1, 0.25, 0x00, 0x00, 0x01),
+    (en.float4_e1m2, 0.125, 0x00, 0x00, 0x01),
+    (en.float6_e2m3, 0.0625, 0x00, 0x00, 0x01),
+    (en.float6_e3m2, 0.03125, 0x00, 0x00, 0x01),
+    (en.hifloat8, 2.0**-23, 0x00, 0x01, 0x01),
+])
+def test_float64_cast_preserves_subnormal_midpoint_side(
+    dtype, midpoint, below_code, midpoint_code, above_code):
+  below = np.nextafter(np.float64(midpoint), np.float64(0.0))
+  above = np.nextafter(np.float64(midpoint), np.float64(np.inf))
+  _check_float64_cast(dtype, below, below_code)
+  _check_float64_cast(dtype, midpoint, midpoint_code)
+  _check_float64_cast(dtype, above, above_code)
+
+
+@pytest.mark.parametrize("value,expected_code", [
+    (np.nextafter(np.float64(2.0), np.float64(0.0)), 0x7F),
+    (2.0, 0x80),
+    (1.5, 0x7F),
+    (np.nextafter(np.float64(2.0**-127), np.float64(0.0)), 0xFF),
+    (2.0**-127, 0x00),
+    (np.nextafter(np.float64(2.0**-127), np.float64(np.inf)), 0x00),
+    (np.nextafter(np.float64(2.0**128), np.float64(0.0)), 0xFE),
+    (2.0**128, 0xFF),
+])
+def test_float64_e8m0_cast_preserves_truncation_and_bounds(value, expected_code):
+  _check_float64_cast(en.float8_e8m0, value, expected_code)

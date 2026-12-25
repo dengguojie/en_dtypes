@@ -351,12 +351,13 @@ namespace convert_internal {
 
   template <bool kSaturate, bool kTruncate, typename From, typename To>
   EIGEN_DEVICE_FUNC To ConvertFrom(const From from) {
-    // We are rounding long double -> float -> To. This can induce
+    // We are rounding double or wider -> float -> To. This can induce
     // double-rounding which may alter the results. We can correct for this using
     // a trick explained in: Boldo, Sylvie, and Guillaume Melquiond. "When double
     // rounding is odd." 17th IMACS World Congress. 2005.
     if constexpr (std::is_floating_point_v<From> &&
-                  sizeof(From) > sizeof(double)) {
+                  (std::is_same_v<From, double> ||
+                   sizeof(From) > sizeof(double))) {
       // binary64, float80, binary128, etc. end up here.
       static_assert(std::numeric_limits<From>::digits >=
                     std::numeric_limits<float>::digits + 2);

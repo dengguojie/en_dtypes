@@ -215,9 +215,9 @@ class floatn_base {
     return {x_sign, x_abs_bits};
   }
 
-  static EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int8_t
+  static EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC int
   SignAndMagnitudeToTwosComplement(uint8_t sign, uint8_t magnitude) {
-    return magnitude ^ (static_cast<int8_t>(sign << (8 - N)) < 0 ? -1 : 0);
+    return static_cast<int>(magnitude) ^ (sign != 0 ? -1 : 0);
   }
 
   enum Ordering : int8_t {
@@ -238,9 +238,9 @@ class floatn_base {
     if (lhs_mag == 0 && rhs_mag == 0) {
       return Ordering::kEquivalent;
     }
-    int8_t lhs_twos_complement =
+    int lhs_twos_complement =
         SignAndMagnitudeToTwosComplement(lhs_sign, lhs_mag);
-    int8_t rhs_twos_complement =
+    int rhs_twos_complement =
         SignAndMagnitudeToTwosComplement(rhs_sign, rhs_mag);
     if (lhs_twos_complement < rhs_twos_complement) {
       return Ordering::kLess;
@@ -1346,7 +1346,10 @@ struct ConvertImpl<From, /*To=*/float8_e8m0, kSaturate, kTruncate,
           );
       }
     } else {
-      const float float_v = ConvertImpl<From, float, kSaturate, kTruncate>::run(from);
+      constexpr bool kNarrowTruncate =
+          kTruncate || std::is_same_v<From, double>;
+      const float float_v =
+          ConvertImpl<From, float, kSaturate, kNarrowTruncate>::run(from);
       return ConvertImpl<float, float8_e8m0, kSaturate, kTruncate>::run(float_v);
     }
   }
