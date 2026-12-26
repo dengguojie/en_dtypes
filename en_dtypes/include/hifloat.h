@@ -40,6 +40,28 @@ limitations under the License.
 namespace en_dtypes {
 namespace hifloat_internal {
 
+// Numeric ordering rank for each raw encoding. Non-NaN values have unique
+// ranks in [0, 254]; the NaN entry is unused. Exhaustive scalar and array
+// comparisons guard this table against the decoded float64 ordering.
+inline constexpr uint8_t kOrderingRanks[256] = {
+    127, 128, 129, 130, 131, 132, 133, 134, 191, 192, 193, 194, 195, 196, 197, 198,
+    199, 200, 201, 202, 203, 204, 205, 206, 183, 184, 185, 186, 187, 188, 189, 190,
+    207, 208, 209, 210, 211, 212, 213, 214, 215, 216, 217, 218, 219, 220, 221, 222,
+    175, 176, 177, 178, 179, 180, 181, 182, 167, 168, 169, 170, 171, 172, 173, 174,
+    223, 224, 225, 226, 227, 228, 229, 230, 231, 232, 233, 234, 235, 236, 237, 238,
+    163, 164, 165, 166, 159, 160, 161, 162, 155, 156, 157, 158, 151, 152, 153, 154,
+    239, 240, 241, 242, 243, 244, 245, 246, 247, 248, 249, 250, 251, 252, 253, 254,
+    149, 150, 147, 148, 145, 146, 143, 144, 141, 142, 139, 140, 137, 138, 135, 136,
+      0, 126, 125, 124, 123, 122, 121, 120,  63,  62,  61,  60,  59,  58,  57,  56,
+     55,  54,  53,  52,  51,  50,  49,  48,  71,  70,  69,  68,  67,  66,  65,  64,
+     47,  46,  45,  44,  43,  42,  41,  40,  39,  38,  37,  36,  35,  34,  33,  32,
+     79,  78,  77,  76,  75,  74,  73,  72,  87,  86,  85,  84,  83,  82,  81,  80,
+     31,  30,  29,  28,  27,  26,  25,  24,  23,  22,  21,  20,  19,  18,  17,  16,
+     91,  90,  89,  88,  95,  94,  93,  92,  99,  98,  97,  96, 103, 102, 101, 100,
+     15,  14,  13,  12,  11,  10,   9,   8,   7,   6,   5,   4,   3,   2,   1,   0,
+    105, 104, 107, 106, 109, 108, 111, 110, 113, 112, 115, 114, 117, 116, 119, 118,
+};
+
 class hifloat8 {
  protected:
   // Constructor tag to allow constexpr construction from bit representation.
@@ -149,23 +171,26 @@ class hifloat8 {
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator<(
       const hifloat8& other) const {
-    return Compare(derived(), other) == Ordering::kLess;
+    return rep() != 0x80 && other.rep() != 0x80 &&
+           kOrderingRanks[rep()] < kOrderingRanks[other.rep()];
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator<=(
       const hifloat8& other) const {
-    return Compare(derived(), other) <= Ordering::kEquivalent;
+    return rep() != 0x80 && other.rep() != 0x80 &&
+           kOrderingRanks[rep()] <= kOrderingRanks[other.rep()];
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator>(
       const hifloat8& other) const {
-    return Compare(derived(), other) == Ordering::kGreater;
+    return rep() != 0x80 && other.rep() != 0x80 &&
+           kOrderingRanks[rep()] > kOrderingRanks[other.rep()];
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator>=(
       const hifloat8& other) const {
-    Ordering ordering = Compare(derived(), other);
-    return ordering == Ordering::kGreater || ordering == Ordering::kEquivalent;
+    return rep() != 0x80 && other.rep() != 0x80 &&
+           kOrderingRanks[rep()] >= kOrderingRanks[other.rep()];
   }
 
   // Compound assignment.
@@ -194,31 +219,6 @@ class hifloat8 {
   }
 
  private:
-  enum Ordering : int8_t {
-    kLess = -1,
-    kEquivalent = 0,
-    kGreater = 1,
-    kUnordered = 2,
-  };
-
-  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC friend Ordering Compare(
-      const hifloat8& lhs, const hifloat8& rhs) {
-    if (Eigen::numext::isnan(lhs) || Eigen::numext::isnan(rhs)) {
-      return Ordering::kUnordered;
-    }
-    // Every HiFloat8 value is exactly representable as float. Comparing the
-    // decoded values keeps ordering independent of the variable-width encoding.
-    const float lhs_value = static_cast<float>(lhs);
-    const float rhs_value = static_cast<float>(rhs);
-    if (lhs_value < rhs_value) {
-      return Ordering::kLess;
-    }
-    if (lhs_value > rhs_value) {
-      return Ordering::kGreater;
-    }
-    return Ordering::kEquivalent;
-  }
-
   uint8_t rep_;
 };
 

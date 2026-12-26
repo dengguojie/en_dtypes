@@ -33,3 +33,14 @@ def test_scalar_equality_matches_raw_encoding_semantics():
       expected = i == j and i != 0x80
       assert (left == right) == expected
       assert (left != right) == (not expected)
+
+
+def test_scalar_ordering_matches_float64():
+  values = np.arange(256, dtype=np.uint8).view(en.hifloat8)
+  floats = values.astype(np.float64)
+  for i, left in enumerate(values):
+    for j, right in enumerate(values):
+      assert (left < right) == (floats[i] < floats[j])
+      assert (left <= right) == (floats[i] <= floats[j])
+      assert (left > right) == (floats[i] > floats[j])
+      assert (left >= right) == (floats[i] >= floats[j])
