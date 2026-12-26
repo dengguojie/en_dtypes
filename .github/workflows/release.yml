@@ -115,11 +115,28 @@ jobs:
       - name: Build manylinux wheels
         env:
           CIBW_BUILD: cp38-manylinux_${{ matrix.arch }} cp39-manylinux_${{ matrix.arch }} cp310-manylinux_${{ matrix.arch }} cp311-manylinux_${{ matrix.arch }} cp312-manylinux_${{ matrix.arch }}
-          CIBW_TEST_REQUIRES: pytest
-          CIBW_TEST_COMMAND: python -m pytest -q --import-mode=importlib {project}/tests
+          CIBW_TEST_COMMAND: python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
           CIBW_MANYLINUX_X86_64_IMAGE: manylinux_2_28
           CIBW_MANYLINUX_AARCH64_IMAGE: manylinux_2_28
         run: python -m cibuildwheel --output-dir dist
+      - name: Verify wheel license files
+        working-directory: /tmp
+        run: |
+          python - <<'PY'
+          import glob
+          import zipfile
+          paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.whl")
+          assert paths, "No wheel artifacts found"
+          for path in paths:
+            with zipfile.ZipFile(path) as archive:
+              names = set(archive.namelist())
+            for license_name in ("LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE"):
+              assert any(
+                  name.endswith(f".dist-info/licenses/{license_name}") or
+                  name.endswith(f".dist-info/{license_name}")
+                  for name in names), (path, license_name)
+            print(f"Verified licenses in {path}")
+          PY
       - uses: actions/upload-artifact@v4
         with:
           name: wheels-${{ matrix.arch }}
@@ -166,24 +183,6 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Verify wheel license files
-        working-directory: /tmp
-        run: |
-          python - <<'PY'
-          import glob
-          import zipfile
-          paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.whl")
-          assert paths, "No wheel artifacts found"
-          for path in paths:
-            with zipfile.ZipFile(path) as archive:
-              names = set(archive.namelist())
-            for license_name in ("LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE"):
-              assert any(
-                  name.endswith(f".dist-info/licenses/{license_name}") or
-                  name.endswith(f".dist-info/{license_name}")
-                  for name in names), (path, license_name)
-            print(f"Verified licenses in {path}")
-          PY
       - name: Install and test wheel outside the source tree
         working-directory: /tmp
         run: |
