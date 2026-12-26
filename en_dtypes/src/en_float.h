@@ -615,7 +615,8 @@ void NPyCast(void* from_void, void* to_void, npy_intp n, void* fromarr,
       reinterpret_cast<typename TypeDescriptor<From>::T*>(from_void);
   auto* to = reinterpret_cast<typename TypeDescriptor<To>::T*>(to_void);
   for (npy_intp i = 0; i < n; ++i) {
-    if constexpr (std::is_same_v<From, double>) {
+    if constexpr (std::is_same_v<From, double> ||
+                  std::is_same_v<From, long double>) {
       to[i] = static_cast<typename TypeDescriptor<To>::T>(
           static_cast<To>(from[i]));
     } else {

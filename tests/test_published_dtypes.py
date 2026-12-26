@@ -102,6 +102,32 @@ def test_float64_cast_preserves_subnormal_midpoint_side(
   _check_float64_cast(dtype, above, above_code)
 
 
+@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code", [
+    (en.float4_e2m1, 1.25, 0x02, 0x02, 0x03),
+    (en.float4_e1m2, 1.125, 0x04, 0x04, 0x05),
+    (en.float6_e2m3, 1.0625, 0x08, 0x08, 0x09),
+    (en.float6_e3m2, 1.125, 0x0C, 0x0C, 0x0D),
+    (en.float8_e8m0, 1.5, 0x7F, 0x80, 0x80),
+    (en.hifloat8, 1.0625, 0x08, 0x09, 0x09),
+])
+def test_longdouble_scalar_array_and_zero_dim_casts_match(
+    dtype, midpoint, below_code, midpoint_code, above_code):
+  midpoint = np.longdouble(midpoint)
+  inputs = (
+      (np.nextafter(midpoint, np.longdouble(0.0)), below_code),
+      (midpoint, midpoint_code),
+      (np.nextafter(midpoint, np.longdouble(np.inf)), above_code),
+  )
+  for source, expected_code in inputs:
+    with np.errstate(all="ignore"):
+      scalar = dtype(source)
+      array = np.array([source], dtype=np.longdouble).astype(dtype)
+      zero_dim = np.array(source, dtype=np.longdouble).astype(dtype)
+    assert _as_code(scalar, dtype) == expected_code
+    assert _as_code(array, dtype) == expected_code
+    assert _as_code(zero_dim, dtype) == expected_code
+
+
 def test_e8m0_float32_cast_matches_ai_hardware():
   minimum = 2.0**-127
   maximum = 2.0**127
