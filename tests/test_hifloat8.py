@@ -12,6 +12,8 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import numpy as np
+
 import en_dtypes as en
 
 
@@ -22,3 +24,12 @@ def test_hifloat8_finfo_exponents_match_normal_range():
   assert float(info.max) == 2.0**15
   assert info.minexp == -15
   assert info.maxexp == 16
+
+
+def test_scalar_equality_matches_raw_encoding_semantics():
+  values = np.arange(256, dtype=np.uint8).view(en.hifloat8)
+  for i, left in enumerate(values):
+    for j, right in enumerate(values):
+      expected = i == j and i != 0x80
+      assert (left == right) == expected
+      assert (left != right) == (not expected)

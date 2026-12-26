@@ -138,11 +138,13 @@ class hifloat8 {
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator==(
     const hifloat8& other) const {
-    return Compare(derived(), other) == Ordering::kEquivalent;
+    // HiFloat8 has a unique encoding for every numeric value and no negative
+    // zero. Only 0x80 (NaN) must be excluded from raw-encoding equality.
+    return rep() != 0x80 && other.rep() != 0x80 && rep() == other.rep();
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator!=(const hifloat8& other) const {
-    return Compare(derived(), other) != Ordering::kEquivalent;
+    return !(*this == other);
   }
 
   EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator<(
