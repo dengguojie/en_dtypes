@@ -525,7 +525,7 @@ template <typename T>
 npy_bool NPyEnFloat_NonZero(void* data, void* arr) {
   T x;
   memcpy(&x, data, sizeof(x));
-  return x != static_cast<T>(0);
+  return static_cast<bool>(x);
 }
 
 template <typename T>

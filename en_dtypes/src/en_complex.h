@@ -586,57 +586,6 @@ Py_hash_t PyEnComplex_Hash(PyObject* self) {
 }
 
 template <typename T>
-struct Eq {
-  npy_bool operator()(T a, T b) {
-    return ToComplexFloat(a) == ToComplexFloat(b);
-  }
-};
-template <typename T>
-struct Ne {
-  npy_bool operator()(T a, T b) { return !Eq<T>()(a, b); }
-};
-template <typename T>
-struct Lt {
-  npy_bool operator()(T a, T b) {
-    const auto x = ToComplexFloat(a);
-    const auto y = ToComplexFloat(b);
-    return (x.real() < y.real() && !std::isnan(x.imag()) &&
-            !std::isnan(y.imag())) ||
-           (x.real() == y.real() && x.imag() < y.imag());
-  }
-};
-template <typename T>
-struct Gt {
-  npy_bool operator()(T a, T b) {
-    const auto x = ToComplexFloat(a);
-    const auto y = ToComplexFloat(b);
-    return (x.real() > y.real() && !std::isnan(x.imag()) &&
-            !std::isnan(y.imag())) ||
-           (x.real() == y.real() && x.imag() > y.imag());
-  }
-};
-template <typename T>
-struct Le {
-  npy_bool operator()(T a, T b) {
-    const auto x = ToComplexFloat(a);
-    const auto y = ToComplexFloat(b);
-    return (x.real() < y.real() && !std::isnan(x.imag()) &&
-            !std::isnan(y.imag())) ||
-           (x.real() == y.real() && x.imag() <= y.imag());
-  }
-};
-template <typename T>
-struct Ge {
-  npy_bool operator()(T a, T b) {
-    const auto x = ToComplexFloat(a);
-    const auto y = ToComplexFloat(b);
-    return (x.real() > y.real() && !std::isnan(x.imag()) &&
-            !std::isnan(y.imag())) ||
-           (x.real() == y.real() && x.imag() >= y.imag());
-  }
-};
-
-template <typename T>
 bool IsNonzero(const T& value) {
   using Real = typename T::value_type;
   return value.real() != Real(0) || value.imag() != Real(0);
@@ -694,22 +643,22 @@ PyObject* PyEnComplex_RichCompare(PyObject* a, PyObject* b, int op) {
   bool result;
   switch (op) {
     case Py_LT:
-      result = Lt<T>()(x, y);
+      result = ufuncs::Lt<T>()(x, y);
       break;
     case Py_LE:
-      result = Le<T>()(x, y);
+      result = ufuncs::Le<T>()(x, y);
       break;
     case Py_EQ:
-      result = Eq<T>()(x, y);
+      result = ufuncs::Eq<T>()(x, y);
       break;
     case Py_NE:
-      result = Ne<T>()(x, y);
+      result = ufuncs::Ne<T>()(x, y);
       break;
     case Py_GT:
-      result = Gt<T>()(x, y);
+      result = ufuncs::Gt<T>()(x, y);
       break;
     case Py_GE:
-      result = Ge<T>()(x, y);
+      result = ufuncs::Ge<T>()(x, y);
       break;
     default:
       PyErr_SetString(PyExc_ValueError, "Invalid comparison operation");
@@ -1705,14 +1654,14 @@ bool RegisterComplexUFuncs(PyObject* numpy) {
                                                              "arccosh") &&
       RegisterUFunc<UnaryUFunc<T, T, detail::Arctanh<T>>, T>(numpy,
                                                              "arctanh") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Eq<T>>, T>(numpy, "equal") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Ne<T>>, T>(numpy,
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Eq<T>>, T>(numpy, "equal") &&
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Ne<T>>, T>(numpy,
                                                             "not_equal") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Lt<T>>, T>(numpy, "less") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Gt<T>>, T>(numpy, "greater") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Le<T>>, T>(numpy,
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Lt<T>>, T>(numpy, "less") &&
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Gt<T>>, T>(numpy, "greater") &&
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Le<T>>, T>(numpy,
                                                             "less_equal") &&
-      RegisterUFunc<BinaryUFunc<T, bool, detail::Ge<T>>, T>(
+      RegisterUFunc<BinaryUFunc<T, bool, ufuncs::Ge<T>>, T>(
           numpy, "greater_equal") &&
       RegisterUFunc<BinaryUFunc<T, bool, detail::LogicalAnd<T>>, T>(
           numpy, "logical_and") &&

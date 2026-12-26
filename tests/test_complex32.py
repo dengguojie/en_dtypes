@@ -15,6 +15,7 @@
 
 import importlib
 import math
+import operator
 import pickle
 from decimal import Decimal
 from fractions import Fraction
@@ -326,6 +327,42 @@ def test_comparisons_and_logical_operations():
     np.testing.assert_array_equal(op(x, C(1)), op(y, np.complex64(1)))
   assert bool(C(0, 1))
   np.testing.assert_array_equal(np.logical_not(x), np.logical_not(y))
+
+
+@pytest.mark.parametrize("scalar_op,array_op", [
+    (operator.eq, np.equal),
+    (operator.ne, np.not_equal),
+    (operator.lt, np.less),
+    (operator.gt, np.greater),
+    (operator.le, np.less_equal),
+    (operator.ge, np.greater_equal),
+])
+def test_comparison_special_values_preserve_lexicographic_order(
+    scalar_op, array_op):
+  values = [0 + 0j, complex(-0.0, 0.0), complex(0.0, -0.0),
+            1 - 1j, 1 + 0j, 1 + 2j, 2 - 1j,
+            complex(np.nan, 0), complex(0, np.nan),
+            complex(np.nan, np.nan)]
+
+  def expected(a, b):
+    if scalar_op is operator.eq:
+      return a == b
+    if scalar_op is operator.ne:
+      return a != b
+    if any(math.isnan(component)
+           for component in (a.real, a.imag, b.real, b.imag)):
+      return False
+    return scalar_op((a.real, a.imag), (b.real, b.imag))
+
+  for a in values:
+    for b in values:
+      assert scalar_op(C(a), C(b)) == expected(a, b)
+  x = np.array(values, dtype=C)
+  y = np.array(values[::-1], dtype=C)
+  with np.errstate(all="ignore"):
+    np.testing.assert_array_equal(
+        array_op(x[:, None], y[None, :]),
+        [[expected(a, b) for b in values[::-1]] for a in values])
 
 
 @pytest.mark.parametrize("kind", ["quicksort", "heapsort", "stable"])

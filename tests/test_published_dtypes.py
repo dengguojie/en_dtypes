@@ -186,6 +186,19 @@ def test_logical_ufuncs_match_float64(dtype, bits):
     )
 
 
+@pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)
+def test_truthiness_apis_match_float64(dtype, bits):
+  codes = np.arange(1 << bits, dtype=np.uint8)
+  values = codes.view(dtype)
+  floats = values.astype(np.float64)
+  expected = [bool(value) for value in floats]
+  assert [bool(value) for value in values] == expected
+  assert [bool(np.asarray(value, dtype=dtype)) for value in values] == expected
+  np.testing.assert_array_equal(values.astype(np.bool_), floats.astype(np.bool_))
+  assert np.count_nonzero(values) == np.count_nonzero(floats)
+  np.testing.assert_array_equal(np.flatnonzero(values), np.flatnonzero(floats))
+
+
 def test_e8m0_unary_negative_returns_nan_for_every_encoding():
   values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
   negative = np.negative(values)
