@@ -330,6 +330,16 @@ class float8_e8m0 : public floatn_base<8, float8_e8m0> {
     // No zero supported in E8M0 format, so every value is truthy, including NaN.
     return true;
   }
+  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator==(
+      const float8_e8m0& other) const {
+    // Non-NaN encodings map one-to-one to numeric values. Only 0xFF (NaN)
+    // must be excluded from raw-encoding equality.
+    return rep() != 0xFF && other.rep() != 0xFF && rep() == other.rep();
+  }
+  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator!=(
+      const float8_e8m0& other) const {
+    return !(*this == other);
+  }
   constexpr float8_e8m0 operator-() const {
     // No negative numbers supported in E8M0.
     return float8_e8m0::FromRep(0xFF);

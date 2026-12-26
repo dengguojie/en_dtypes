@@ -199,6 +199,15 @@ def test_truthiness_apis_match_float64(dtype, bits):
   np.testing.assert_array_equal(np.flatnonzero(values), np.flatnonzero(floats))
 
 
+def test_e8m0_scalar_equality_matches_raw_encoding_semantics():
+  values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
+  for i, left in enumerate(values):
+    for j, right in enumerate(values):
+      expected = i == j and i != 0xFF
+      assert (left == right) == expected
+      assert (left != right) == (not expected)
+
+
 def test_e8m0_unary_negative_returns_nan_for_every_encoding():
   values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
   negative = np.negative(values)
