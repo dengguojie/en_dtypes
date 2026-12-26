@@ -60,23 +60,31 @@ def _as_code(value, dtype):
   return int(np.asarray(value, dtype=dtype).reshape(1).view(np.uint8)[0])
 
 
-def _check_float64_cast(dtype, value, expected_code):
-  source = np.float64(value)
+def _check_wide_cast(dtype, value, expected_code, source_dtype):
+  source = source_dtype(value)
   scalar = dtype(source)
-  array = np.array([source], dtype=np.float64).astype(dtype)
-  zero_dim = np.array(source, dtype=np.float64).astype(dtype)
+  array = np.array([source], dtype=source_dtype).astype(dtype)
+  zero_dim = np.array(source, dtype=source_dtype).astype(dtype)
   assert _as_code(scalar, dtype) == expected_code
   assert _as_code(array, dtype) == expected_code
   assert _as_code(zero_dim, dtype) == expected_code
 
 
-@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code", [
+def _check_float64_cast(dtype, value, expected_code):
+  _check_wide_cast(dtype, value, expected_code, np.float64)
+
+
+MIDPOINT_CASES = [
     (en.float4_e2m1, 1.25, 0x02, 0x02, 0x03),
     (en.float4_e1m2, 1.125, 0x04, 0x04, 0x05),
     (en.float6_e2m3, 1.0625, 0x08, 0x08, 0x09),
     (en.float6_e3m2, 1.125, 0x0C, 0x0C, 0x0D),
     (en.hifloat8, 1.0625, 0x08, 0x09, 0x09),
-])
+]
+
+
+@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code",
+                         MIDPOINT_CASES)
 def test_float64_cast_preserves_midpoint_side(
     dtype, midpoint, below_code, midpoint_code, above_code):
   below = np.nextafter(np.float64(midpoint), np.float64(0.0))
@@ -102,14 +110,9 @@ def test_float64_cast_preserves_subnormal_midpoint_side(
   _check_float64_cast(dtype, above, above_code)
 
 
-@pytest.mark.parametrize("dtype,midpoint,below_code,midpoint_code,above_code", [
-    (en.float4_e2m1, 1.25, 0x02, 0x02, 0x03),
-    (en.float4_e1m2, 1.125, 0x04, 0x04, 0x05),
-    (en.float6_e2m3, 1.0625, 0x08, 0x08, 0x09),
-    (en.float6_e3m2, 1.125, 0x0C, 0x0C, 0x0D),
-    (en.float8_e8m0, 1.5, 0x7F, 0x80, 0x80),
-    (en.hifloat8, 1.0625, 0x08, 0x09, 0x09),
-])
+@pytest.mark.parametrize(
+    "dtype,midpoint,below_code,midpoint_code,above_code",
+    MIDPOINT_CASES + [(en.float8_e8m0, 1.5, 0x7F, 0x80, 0x80)])
 def test_longdouble_scalar_array_and_zero_dim_casts_match(
     dtype, midpoint, below_code, midpoint_code, above_code):
   midpoint = np.longdouble(midpoint)
@@ -120,12 +123,7 @@ def test_longdouble_scalar_array_and_zero_dim_casts_match(
   )
   for source, expected_code in inputs:
     with np.errstate(all="ignore"):
-      scalar = dtype(source)
-      array = np.array([source], dtype=np.longdouble).astype(dtype)
-      zero_dim = np.array(source, dtype=np.longdouble).astype(dtype)
-    assert _as_code(scalar, dtype) == expected_code
-    assert _as_code(array, dtype) == expected_code
-    assert _as_code(zero_dim, dtype) == expected_code
+      _check_wide_cast(dtype, source, expected_code, np.longdouble)
 
 
 def test_e8m0_float32_cast_matches_ai_hardware():

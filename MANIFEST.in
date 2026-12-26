@@ -2,5 +2,3 @@ recursive-include en_dtypes *.h
 include third_party/eigen/Eigen/Core
 recursive-include third_party/eigen/Eigen/src/plugins *.inc
 recursive-include third_party/eigen/Eigen/src/Core *.h
-include NOTICE
-include LICENSE.pytorch

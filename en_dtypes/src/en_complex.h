@@ -474,21 +474,12 @@ bool CastToEnComplex(PyObject* arg, T* output) {
     return false;
   }
   if (PyArray_IsScalar(arg, Generic)) {
-    if (PyArray_IsScalar(arg, CLongDouble)) {
-      std::complex<long double> value;
-      if (!ReadNumpyScalar(arg, NPY_CLONGDOUBLE, &value)) {
-        return false;
-      }
-      *output = T(ToComponent<Real>(value.real()),
-                  ToComponent<Real>(value.imag()));
-    } else {
-      std::complex<double> value;
-      if (!ReadNumpyScalar(arg, NPY_CDOUBLE, &value)) {
-        return false;
-      }
-      *output = T(ToComponent<Real>(value.real()),
-                  ToComponent<Real>(value.imag()));
+    std::complex<double> value;
+    if (!ReadNumpyScalar(arg, NPY_CDOUBLE, &value)) {
+      return false;
     }
+    *output = T(ToComponent<Real>(value.real()),
+                ToComponent<Real>(value.imag()));
     return true;
   }
   const Py_complex value = PyComplex_AsCComplex(arg);
