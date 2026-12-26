@@ -74,7 +74,7 @@ jobs:
           for path in paths:
             with tarfile.open(path, "r:gz") as archive:
               names = set(archive.getnames())
-            for required in ("LICENSE", "LICENSE.eigen", "NOTICE"):
+            for required in ("LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE"):
               assert any(name.endswith(f"/{required}") for name in names), (
                   path, required)
             print(f"Verified notices in {path}")
@@ -177,7 +177,7 @@ jobs:
           for path in paths:
             with zipfile.ZipFile(path) as archive:
               names = set(archive.namelist())
-            for license_name in ("LICENSE", "LICENSE.eigen", "NOTICE"):
+            for license_name in ("LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE"):
               assert any(
                   name.endswith(f".dist-info/licenses/{license_name}") or
                   name.endswith(f".dist-info/{license_name}")

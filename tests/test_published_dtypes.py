@@ -102,18 +102,48 @@ def test_float64_cast_preserves_subnormal_midpoint_side(
   _check_float64_cast(dtype, above, above_code)
 
 
+def test_e8m0_float32_cast_matches_ai_hardware():
+  minimum = 2.0**-127
+  maximum = 2.0**127
+  values = np.array([
+      0.0, -0.0, 1.0, 1.25, 1.5, 1.75, 2.5, 3.0, 3.5,
+      -1.0, -1.5, np.nan, np.inf, -np.inf,
+      minimum, minimum * 0.75, minimum * 1.49, minimum * 1.5,
+      maximum, maximum * 1.49, maximum * 1.5,
+  ], dtype=np.float32)
+  # Common H800 CUDA, PyTorch CPU and new-CANN Ascend950 results.
+  expected = np.array([
+      0x00, 0x00, 0x7F, 0x7F, 0x80, 0x80, 0x80, 0x81, 0x81,
+      0x7F, 0x80, 0xFF, 0xFF, 0xFF,
+      0x00, 0x00, 0x01, 0x01, 0xFE, 0xFE, 0xFF,
+  ], dtype=np.uint8)
+  actual = values.astype(en.float8_e8m0).view(np.uint8)
+  np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize("value,expected_code", [
-    (np.nextafter(np.float64(2.0), np.float64(0.0)), 0x7F),
+    (np.nextafter(np.float64(2.0), np.float64(0.0)), 0x80),
     (2.0, 0x80),
-    (1.5, 0x7F),
-    (np.nextafter(np.float64(2.0**-127), np.float64(0.0)), 0xFF),
+    (np.nextafter(np.float64(1.5), np.float64(0.0)), 0x7F),
+    (1.5, 0x80),
+    (np.nextafter(np.float64(1.5), np.float64(2.0)), 0x80),
+    (np.nextafter(np.float64(3.0), np.float64(0.0)), 0x80),
+    (3.0, 0x81),
+    (np.nextafter(np.float64(3.0), np.float64(4.0)), 0x81),
+    (np.nextafter(np.float64(2.0**-127), np.float64(0.0)), 0x00),
     (2.0**-127, 0x00),
-    (np.nextafter(np.float64(2.0**-127), np.float64(np.inf)), 0x00),
-    (np.nextafter(np.float64(2.0**128), np.float64(0.0)), 0xFE),
+    (np.nextafter(np.float64(2.0**-127), np.float64(np.inf)), 0x01),
+    (np.nextafter(np.float64(1.5 * 2.0**127), np.float64(0.0)), 0xFE),
+    (1.5 * 2.0**127, 0xFF),
+    (np.nextafter(np.float64(1.5 * 2.0**127), np.float64(np.inf)), 0xFF),
+    (np.nextafter(np.float64(2.0**128), np.float64(0.0)), 0xFF),
     (2.0**128, 0xFF),
+    (-1.5, 0x80),
+    (0.0, 0x00),
 ])
-def test_float64_e8m0_cast_preserves_truncation_and_bounds(value, expected_code):
-  _check_float64_cast(en.float8_e8m0, value, expected_code)
+def test_float64_e8m0_cast_rounds_without_double_rounding(value, expected_code):
+  with np.errstate(over="ignore"):
+    _check_float64_cast(en.float8_e8m0, value, expected_code)
 
 
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)

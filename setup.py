@@ -60,6 +60,6 @@ setup(
         )
     ],
     cmdclass={"build_py": build_py},
-    license_files=["LICENSE", "LICENSE.eigen", "NOTICE"],
+    license_files=["LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE"],
     author='dengguojie',
 )

@@ -93,6 +93,12 @@ scale format E8M0, which has the following properties:
   * No zero and infinity
   * Single NaN value (0xFF).
 
+Real-value casts follow the common PyTorch CPU/CUDA and current Ascend behavior:
+the source sign is ignored, finite values use exponent and guard/round/sticky-bit
+rounding, zero and nonzero underflow map to the minimum scale, and NaN/Inf map to
+`0xFF`. Binary64 casts use round-to-odd intermediate narrowing to avoid double
+rounding.
+
 ## Ascend data formats
 
 ### `hifloat8`
@@ -148,5 +154,5 @@ included.
 
 ## License
 
-The `en_dtypes` source code is licensed under the Apache 2.0 license (see [LICENSE](LICENSE)). Pre-compiled wheels are built with the [EIGEN](https://eigen.tuxfamily.org/) project, which is released under the MPL 2.0 license (see [LICENSE.eigen](LICENSE.eigen)). The `complex32` implementation and the existing floating-point dtype infrastructure are derived in part from [ml_dtypes](https://github.com/jax-ml/ml_dtypes), which is released under the Apache 2.0 license. See [NOTICE](NOTICE) for the upstream commits, copyright notices, and modification summaries.
+The `en_dtypes` source code is licensed under the Apache 2.0 license (see [LICENSE](LICENSE)). Pre-compiled wheels are built with the [EIGEN](https://eigen.tuxfamily.org/) project, which is released under the MPL 2.0 license (see [LICENSE.eigen](LICENSE.eigen)). The `complex32` implementation and the existing floating-point dtype infrastructure are derived in part from [ml_dtypes](https://github.com/jax-ml/ml_dtypes), which is released under the Apache 2.0 license. The E8M0 FP32 conversion behavior is adapted from [PyTorch](https://github.com/pytorch/pytorch), under its BSD 3-Clause license (see [LICENSE.pytorch](LICENSE.pytorch)). See [NOTICE](NOTICE) for the upstream commits, copyright notices, and modification summaries.
 

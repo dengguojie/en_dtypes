@@ -695,9 +695,9 @@ struct numeric_limits_float8_e8m0 : public numeric_limits_floatn_base {
   static constexpr float8_e8m0 epsilon() {
     return float8_e8m0::FromRep(0b0111'1111);
   }
-  // 1
+  // 0.5, the maximum error in ULPs for round-to-nearest.
   static constexpr float8_e8m0 round_error() {
-    return float8_e8m0::FromRep(0b0111'1111);
+    return float8_e8m0::FromRep(0b0111'1110);
   }
   // infinity to NaN
   static constexpr float8_e8m0 infinity() {
@@ -1294,64 +1294,61 @@ struct ConvertImpl</*From=*/float8_e8m0, To, kSaturate, kTruncate,
   }
 };
 
-// float8_e8m0 has no sign bit. only do Truncate only.
+// E8M0 conversion follows the common PyTorch CPU/CUDA and current Ascend
+// behavior. The FP32 bit algorithm is adapted from PyTorch's
+// fp8e8m0fnu_from_fp32_value (BSD-3-Clause); see NOTICE and LICENSE.pytorch.
 template <typename From, bool kSaturate, bool kTruncate>
 struct ConvertImpl<From, /*To=*/float8_e8m0, kSaturate, kTruncate,
                    std::enable_if_t<!std::is_same_v<From, float8_e8m0>>> {
-  using FromTraits = Traits<From>;
-  using FromBits = typename FromTraits::BitsType;
-  static constexpr int kFromBits = FromTraits::kBits;
-  static constexpr int kFromMantissaBits = FromTraits::kMantissaBits;
-  static constexpr int kFromExponentBias = FromTraits::kExponentBias;
-
-  using ToTraits = Traits<float8_e8m0>;
-  static constexpr int kToExponentBias = ToTraits::kExponentBias;
-
   static EIGEN_DEVICE_FUNC float8_e8m0 run(From from) {
-    // Special values. only NaN in float8_e8m0.
     if (Eigen::numext::isinf(from) || Eigen::numext::isnan(from)) {
       return Eigen::NumTraits<float8_e8m0>::quiet_NaN();
     }
 
-    const bool from_sign_bit =
-        Eigen::numext::bit_cast<FromBits>(from) >> (kFromBits - 1);
-    if (from_sign_bit) {
-      // negative. return NaN.
-      return Eigen::NumTraits<float8_e8m0>::quiet_NaN();
-    }
-
-    const FromBits from_bits =
-        Eigen::numext::bit_cast<FromBits>(Eigen::numext::abs(from));
-    if (from_bits == 0) {
-      // float8_e8m0 has no zero.
-      return Eigen::NumTraits<float8_e8m0>::quiet_NaN();
-    }
-
-    /*
-      When To=float8_e8m0, we convert From -> float -> float8_e8m0
-    */
     if constexpr (std::is_same_v<From, float>) {
-      // 2**-127
-      const uint32_t float8_min_bits = static_cast<uint32_t>(static_cast<uint32_t>(1) << 22);
-      if (from_bits == float8_min_bits) {
-        return float8_e8m0{};  // 0b0000'0000
-      } else if (from_bits < float8_min_bits) {
-        // Overflowed values map to lowest or NaN depending on kSaturate.
-        return kSaturate ? Eigen::NumTraits<float8_e8m0>::lowest()
-                         : Eigen::NumTraits<float8_e8m0>::quiet_NaN();
-      } else {
-        // Truncate exponent directely
-        const int biased_from_exponent = from_bits >> kFromMantissaBits;
-        const int from_exponent = biased_from_exponent - kFromExponentBias;
-        return Eigen::numext::bit_cast<float8_e8m0>(
-                static_cast<uint8_t>(static_cast<uint8_t>(from_exponent + kToExponentBias))
-          );
+      const uint32_t bits = Eigen::numext::bit_cast<uint32_t>(from);
+      uint32_t exponent = (bits >> 23) & 0xFF;
+      const bool guard = (bits & 0x400000) != 0;
+      const bool round = (bits & 0x200000) != 0;
+      const bool sticky = (bits & 0x1FFFFF) != 0;
+      // The implied LSB is one for normal inputs and zero for subnormals.
+      // Ignoring the sign bit intentionally matches the AI-device behavior.
+      const bool lsb = exponent > 0;
+      if (!kTruncate && guard && (round || sticky || lsb)) {
+        ++exponent;
       }
+      if (exponent == 0xFF) {
+        return kSaturate ? Eigen::NumTraits<float8_e8m0>::highest()
+                         : Eigen::NumTraits<float8_e8m0>::quiet_NaN();
+      }
+      return float8_e8m0::FromRep(static_cast<uint8_t>(exponent));
+    } else if constexpr (std::is_same_v<From, double>) {
+      // Avoid double rounding when narrowing through FP32. Round the first
+      // step to odd so the final low-precision rounding still sees which side
+      // of an exact midpoint the original binary64 input occupied.
+      const bool negative = std::signbit(from);
+      const double abs_wide = std::fabs(from);
+      if constexpr (kTruncate) {
+        // Preserve the non-saturating overflow contract when the final E8M0
+        // rounding is explicitly truncated rather than nearest.
+        if (abs_wide >= 0x1p128) {
+          return kSaturate ? Eigen::NumTraits<float8_e8m0>::highest()
+                           : Eigen::NumTraits<float8_e8m0>::quiet_NaN();
+        }
+      }
+      float abs_narrow = static_cast<float>(abs_wide);
+      const double abs_narrow_as_wide = static_cast<double>(abs_narrow);
+      uint32_t narrow_bits = Eigen::numext::bit_cast<uint32_t>(abs_narrow);
+      const bool keep_narrow = (abs_wide == abs_narrow_as_wide) ||
+                               (narrow_bits & 1);
+      const bool narrow_is_rd = abs_wide > abs_narrow_as_wide;
+      narrow_bits += keep_narrow ? 0 : narrow_is_rd ? 1 : -1;
+      abs_narrow = Eigen::numext::bit_cast<float>(narrow_bits);
+      const float float_v = negative ? -abs_narrow : abs_narrow;
+      return ConvertImpl<float, float8_e8m0, kSaturate, kTruncate>::run(float_v);
     } else {
-      constexpr bool kNarrowTruncate =
-          kTruncate || std::is_same_v<From, double>;
       const float float_v =
-          ConvertImpl<From, float, kSaturate, kNarrowTruncate>::run(from);
+          ConvertImpl<From, float, kSaturate, kTruncate>::run(from);
       return ConvertImpl<float, float8_e8m0, kSaturate, kTruncate>::run(float_v);
     }
   }

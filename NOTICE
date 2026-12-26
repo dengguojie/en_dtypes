@@ -85,5 +85,30 @@ Additional derived infrastructure:
   ml_dtypes/include/mxfloat.h, including MX float4/float6 layouts and
   conversion logic.
 
+PyTorch E8M0 conversion behavior
+--------------------------------
+
+Project URL: https://github.com/pytorch/pytorch
+
+The E8M0 FP32 conversion in en_dtypes/include/floatn.h is adapted from
+PyTorch's fp8e8m0fnu_from_fp32_value implementation:
+
+  PyTorch 2.7.1 revision:
+    e2d141dbde55c2a4370fac5165b0561b6af4798b
+    Historical source: c10/util/Float8_e8m0fnu.h
+
+  PyTorch 2.13.0 revision:
+    cf30153c4c131c8164ee7798e5022d810682e2cb
+    Source: torch/headeronly/util/Float8_e8m0fnu.h
+
+The en_dtypes adaptation integrates the exponent and guard/round/sticky-bit
+conversion behavior with the existing conversion templates, ignores the source
+sign for E8M0 conversion, and adds binary64 round-to-odd protection plus the
+project's saturation/truncation template handling.
+
+The referenced PyTorch source is distributed under its BSD 3-Clause license.
+The required copyright notices, conditions, and disclaimer are reproduced in
+LICENSE.pytorch.
+
 These notices describe provenance and modifications; they do not grant any
 rights beyond those provided by the applicable licenses.
