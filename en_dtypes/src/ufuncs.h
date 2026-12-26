@@ -341,6 +341,11 @@ struct SignMask<float4_e1m2> {
 };
 
 template <>
+struct SignMask<hifloat4> {
+    static constexpr BitsType<hifloat4> value = 0x08;
+};
+
+template <>
 struct SignMask<float6_e2m3> {
     static constexpr BitsType<float6_e2m3> value = 0b00'1'00'000;
 };

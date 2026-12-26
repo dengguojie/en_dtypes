@@ -39,6 +39,7 @@ limitations under the License.
 #include "include/hifloat.h"
 #include "include/complex_types.h"
 #include "src/en_complex.h"
+#include "src/en_hifloat4.h"
 
 namespace en_dtypes {
 
@@ -79,6 +80,34 @@ struct TypeDescriptor<float4_e1m2>
   static constexpr char kNpyDescrKind = 'V';
   // there doesn't seem to be a way of guaranteeing a type character is unique.
   static constexpr char kNpyDescrType = 'w';
+  static constexpr char kNpyDescrByteorder = '=';
+};
+
+template <>
+struct TypeDescriptor<hifloat4>
+    : EnFloatType<hifloat4> {
+  typedef hifloat4 T;
+  static constexpr bool is_floating = true;
+  static constexpr bool is_integral = false;
+  static constexpr const char* kTypeName = "hifloat4";
+  static constexpr const char* kQualifiedTypeName = "en_dtypes.hifloat4";
+  static constexpr const char* kTpDoc = "hifloat4 floating-point values";
+  static constexpr char kNpyDescrKind = 'V';
+  static constexpr char kNpyDescrType = '4';
+  static constexpr char kNpyDescrByteorder = '=';
+};
+
+template <>
+struct TypeDescriptor<hifloat4_scale>
+    : EnHiFloat4ScaleType<hifloat4_scale> {
+  typedef hifloat4_scale T;
+  static constexpr bool is_floating = false;
+  static constexpr bool is_integral = false;
+  static constexpr const char* kTypeName = "hifloat4_scale";
+  static constexpr const char* kQualifiedTypeName = "en_dtypes.hifloat4_scale";
+  static constexpr const char* kTpDoc = "opaque hifloat4 scaling metadata";
+  static constexpr char kNpyDescrKind = 'V';
+  static constexpr char kNpyDescrType = '5';
   static constexpr char kNpyDescrByteorder = '=';
 };
 
@@ -239,6 +268,12 @@ bool Initialize() {
   if (!RegisterFloatDtype<float4_e1m2>(numpy.get())) {
     return false;
   }
+  if (!RegisterFloatDtype<hifloat4>(numpy.get())) {
+    return false;
+  }
+  if (!RegisterHiFloat4ScaleDtype<hifloat4_scale>(numpy.get())) {
+    return false;
+  }
 
   if (!RegisterFloatDtype<float6_e2m3>(numpy.get())) {
     return false;
@@ -301,6 +336,17 @@ extern "C" EXPORT_SYMBOL PyObject* PyInit__en_dtypes_ext() {
   if (PyObject_SetAttrString(m.get(), "float4_e1m2",
                              reinterpret_cast<PyObject*>(
                                  TypeDescriptor<float4_e1m2>::type_ptr)) < 0) {
+    return nullptr;
+  }
+
+  if (PyObject_SetAttrString(m.get(), "hifloat4",
+                             reinterpret_cast<PyObject*>(
+                                 TypeDescriptor<hifloat4>::type_ptr)) < 0) {
+    return nullptr;
+  }
+  if (PyObject_SetAttrString(m.get(), "hifloat4_scale",
+                             reinterpret_cast<PyObject*>(
+                                 TypeDescriptor<hifloat4_scale>::type_ptr)) < 0) {
     return nullptr;
   }
 

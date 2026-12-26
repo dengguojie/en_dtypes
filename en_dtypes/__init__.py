@@ -18,6 +18,8 @@ __all__ = [
     "finfo",
     "float4_e2m1",
     "float4_e1m2",
+    "hifloat4",
+    "hifloat4_scale",
     "float6_e2m3",
     "float6_e3m2",
     "float8_e8m0",
@@ -32,6 +34,8 @@ from typing import Type
 from en_dtypes._finfo import finfo
 from en_dtypes._en_dtypes_ext import float4_e2m1
 from en_dtypes._en_dtypes_ext import float4_e1m2
+from en_dtypes._en_dtypes_ext import hifloat4
+from en_dtypes._en_dtypes_ext import hifloat4_scale
 from en_dtypes._en_dtypes_ext import float6_e2m3
 from en_dtypes._en_dtypes_ext import float6_e3m2
 from en_dtypes._en_dtypes_ext import float8_e8m0
@@ -43,6 +47,9 @@ import numpy as np
 
 float4_e2m1: Type[np.generic]
 float4_e1m2: Type[np.generic]
+
+hifloat4: Type[np.generic]
+hifloat4_scale: Type[np.generic]
 
 float6_e2m3: Type[np.generic]
 float6_e3m2: Type[np.generic]

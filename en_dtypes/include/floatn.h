@@ -46,6 +46,7 @@ namespace floatn_internal {
 // Forward-declarations of classes.
 class float4_e2m1;
 class float4_e1m2;
+class hifloat4;
 class float6_e2m3;
 class float6_e3m2;
 class float8_e8m0;
@@ -284,6 +285,18 @@ class float4_e1m2 : public floatn_base<4, float4_e1m2> {
   template <typename T, RequiresIsDerivedFromFloatNBase<4, T> = 0>
   explicit EIGEN_DEVICE_FUNC float4_e1m2(T f)
       : float4_e1m2(ConvertFrom(f)) {}
+};
+
+class hifloat4 : public floatn_base<4, hifloat4> {
+  // HiFloat4 elements share the E1M2 encoding but have an independent dtype.
+ private:
+  using Base = floatn_base<4, hifloat4>;
+  friend class floatn_base<4, hifloat4>;
+  using Base::Base;
+
+ public:
+  template <typename T, RequiresIsDerivedFromFloatNBase<4, T> = 0>
+  explicit EIGEN_DEVICE_FUNC hifloat4(T f) : hifloat4(ConvertFrom(f)) {}
 };
 
 class float6_e2m3 : public floatn_base<6, float6_e2m3> {
@@ -550,6 +563,24 @@ struct numeric_limits_float4_e1m2 : public numeric_limits_floatn_base {
   }
 };
 
+struct numeric_limits_hifloat4 : public numeric_limits_float4_e1m2 {
+  static constexpr hifloat4 min() { return hifloat4::FromRep(0b0'1'00); }
+  static constexpr hifloat4 lowest() { return hifloat4::FromRep(0b1'1'11); }
+  static constexpr hifloat4 max() { return hifloat4::FromRep(0b0'1'11); }
+  static constexpr hifloat4 epsilon() { return hifloat4::FromRep(0b0'0'01); }
+  static constexpr hifloat4 round_error() {
+    return hifloat4::FromRep(0b0'0'10);
+  }
+  static constexpr hifloat4 infinity() { return hifloat4::FromRep(0b0'1'11); }
+  static constexpr hifloat4 quiet_NaN() { return hifloat4::FromRep(0b0'0'00); }
+  static constexpr hifloat4 signaling_NaN() {
+    return hifloat4::FromRep(0b0'0'00);
+  }
+  static constexpr hifloat4 denorm_min() {
+    return hifloat4::FromRep(0b0'0'01);
+  }
+};
+
 struct numeric_limits_float6_e2m3 : public numeric_limits_floatn_base {
  private:
   static inline constexpr const int kExponentBias = 1;
@@ -740,6 +771,10 @@ struct numeric_limits<en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
 
 template <>
+struct numeric_limits<en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
+
+template <>
 struct numeric_limits<en_dtypes::floatn_internal::float6_e2m3>
     : public en_dtypes::floatn_internal::numeric_limits_float6_e2m3 {};
 
@@ -759,6 +794,10 @@ struct numeric_limits<const en_dtypes::floatn_internal::float4_e2m1>
 template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
+
+template <>
+struct numeric_limits<const en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
 
 template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float6_e2m3>
@@ -782,6 +821,10 @@ struct numeric_limits<volatile en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
 
 template <>
+struct numeric_limits<volatile en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
+
+template <>
 struct numeric_limits<volatile en_dtypes::floatn_internal::float6_e2m3>
     : public en_dtypes::floatn_internal::numeric_limits_float6_e2m3 {};
 
@@ -801,6 +844,10 @@ struct numeric_limits<const volatile en_dtypes::floatn_internal::float4_e2m1>
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
+
+template <>
+struct numeric_limits<const volatile en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
 
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float6_e2m3>
@@ -825,6 +872,10 @@ constexpr inline float4_e2m1 abs(const float4_e2m1& a) {
 
 constexpr inline float4_e1m2 abs(const float4_e1m2& a) {
   return float4_e1m2::FromRep(a.rep() & 0b0000'0'1'11);
+}
+
+constexpr inline hifloat4 abs(const hifloat4& a) {
+  return hifloat4::FromRep(a.rep() & 0b0000'0'1'11);
 }
 
 constexpr inline float6_e2m3 abs(const float6_e2m3& a) {
@@ -935,6 +986,9 @@ struct Traits<float4_e1m2> : public TraitsBase<float4_e1m2> {
   static constexpr Base::BitsType kMantissaMask = (Base::BitsType{1} << Base::kMantissaBits) - 1;
   static constexpr int kExponentBias = 1;
 };
+
+template <>
+struct Traits<hifloat4> : public Traits<float4_e1m2> {};
 
 template <>
 struct Traits<float6_e2m3> : public TraitsBase<float6_e2m3> {
@@ -1375,6 +1429,7 @@ EIGEN_DEVICE_FUNC To floatn_base<N, Derived>::ConvertTo(Derived from) {
 // Exported types.
 using float4_e2m1 = floatn_internal::float4_e2m1;
 using float4_e1m2 = floatn_internal::float4_e1m2;
+using hifloat4 = floatn_internal::hifloat4;
 using float6_e2m3 = floatn_internal::float6_e2m3;
 using float6_e3m2 = floatn_internal::float6_e3m2;
 using float8_e8m0 = floatn_internal::float8_e8m0;
@@ -1407,6 +1462,18 @@ bit_cast<en_dtypes::float4_e1m2, uint8_t>(const uint8_t& src) {
 template <>
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC uint8_t
 bit_cast<uint8_t, en_dtypes::float4_e1m2>(const en_dtypes::float4_e1m2& src) {
+  return src.rep();
+}
+
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC en_dtypes::hifloat4
+bit_cast<en_dtypes::hifloat4, uint8_t>(const uint8_t& src) {
+  return en_dtypes::hifloat4::FromRep(src);
+}
+
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC uint8_t
+bit_cast<uint8_t, en_dtypes::hifloat4>(const en_dtypes::hifloat4& src) {
   return src.rep();
 }
 
