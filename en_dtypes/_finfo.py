@@ -24,6 +24,7 @@ from en_dtypes._en_dtypes_ext import hifloat4
 from en_dtypes._en_dtypes_ext import float6_e2m3
 from en_dtypes._en_dtypes_ext import float6_e3m2
 from en_dtypes._en_dtypes_ext import float8_e8m0
+from en_dtypes._en_dtypes_ext import float8_e6m2fnu
 from en_dtypes._en_dtypes_ext import hifloat8
 from en_dtypes._en_dtypes_ext import complex32
 import numpy as np
@@ -36,6 +37,7 @@ _float6_e2m3_dtype = np.dtype(float6_e2m3)
 _float6_e3m2_dtype = np.dtype(float6_e3m2)
 
 _float8_e8m0_dtype = np.dtype(float8_e8m0)
+_float8_e6m2fnu_dtype = np.dtype(float8_e6m2fnu)
 
 _hifloat8_type = np.dtype(hifloat8)
 
@@ -85,6 +87,14 @@ class _Float8E8m0MachArLike:
     self.smallest_normal = float8_e8m0(smallest_normal)
     smallest_subnormal = float.fromhex("0x1p-127")  # 2^-127, actually no subnormal
     self.smallest_subnormal = float8_e8m0(smallest_subnormal)
+
+
+class _Float8E6m2fnuMachArLike:
+
+  def __init__(self):
+    smallest_normal = float.fromhex("0x1p-48")
+    self.smallest_normal = float8_e6m2fnu(smallest_normal)
+    self.smallest_subnormal = float8_e6m2fnu(smallest_normal)
 
 
 class _HiFloat8MachArLike:
@@ -331,6 +341,51 @@ class finfo(np.finfo):  # pylint: disable=invalid-name,missing-class-docstring
     return obj
 
   @staticmethod
+  def _float8_e6m2fnu_finfo():
+    def float_to_str(f):
+      return "%6.2e" % float(f)
+
+    tiny = float.fromhex("0x1p-48")
+    resolution = 1
+    eps = float.fromhex("0x1p-2")
+    epsneg = float.fromhex("0x1p-3")
+    max_ = float.fromhex("0x1.8p15")
+
+    obj = object.__new__(np.finfo)
+    obj.dtype = _float8_e6m2fnu_dtype
+    obj.bits = 8
+    obj.eps = float8_e6m2fnu(eps)
+    obj.epsneg = float8_e6m2fnu(epsneg)
+    obj.machep = -2
+    obj.negep = -3
+    obj.max = float8_e6m2fnu(max_)
+    obj.min = float8_e6m2fnu(tiny)
+    obj.nexp = 6
+    obj.nmant = 2
+    obj.iexp = obj.nexp
+    obj.maxexp = 16
+    obj.minexp = -48
+    obj.precision = 0
+    obj.resolution = float8_e6m2fnu(resolution)
+    # pylint: disable=protected-access
+    obj._machar = _Float8E6m2fnuMachArLike()
+    if not hasattr(obj, "tiny"):
+      obj.tiny = float8_e6m2fnu(tiny)
+    if not hasattr(obj, "smallest_normal"):
+      obj.smallest_normal = obj._machar.smallest_normal
+    obj.smallest_subnormal = obj._machar.smallest_subnormal
+
+    obj._str_tiny = float_to_str(tiny)
+    obj._str_smallest_normal = float_to_str(tiny)
+    obj._str_smallest_subnormal = float_to_str(tiny)
+    obj._str_max = float_to_str(max_)
+    obj._str_epsneg = float_to_str(epsneg)
+    obj._str_eps = float_to_str(eps)
+    obj._str_resolution = float_to_str(resolution)
+    # pylint: enable=protected-access
+    return obj
+
+  @staticmethod
   def _hifloat8_finfo():
     def float_to_str(f):
       return "%6.2e" % float(f)
@@ -403,6 +458,10 @@ class finfo(np.finfo):  # pylint: disable=invalid-name,missing-class-docstring
       if _float8_e8m0_dtype not in cls._finfo_cache:
         cls._finfo_cache[_float8_e8m0_dtype] = cls._float8_e8m0_finfo()
       return cls._finfo_cache[_float8_e8m0_dtype]
+    if (isinstance(dtype, str) and dtype == "float8_e6m2fnu" or dtype == _float8_e6m2fnu_dtype):
+      if _float8_e6m2fnu_dtype not in cls._finfo_cache:
+        cls._finfo_cache[_float8_e6m2fnu_dtype] = cls._float8_e6m2fnu_finfo()
+      return cls._finfo_cache[_float8_e6m2fnu_dtype]
     if (isinstance(dtype, str) and dtype == "hifloat8" or dtype == _hifloat8_type):
       if _hifloat8_type not in cls._finfo_cache:
         cls._finfo_cache[_hifloat8_type] = cls._hifloat8_finfo()

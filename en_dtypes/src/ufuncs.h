@@ -360,6 +360,11 @@ struct SignMask<float8_e8m0> {
     static constexpr BitsType<float8_e8m0> value = 0b0000'0000;
 };
 
+template <>
+struct SignMask<float8_e6m2fnu> {
+    static constexpr BitsType<float8_e6m2fnu> value = 0x00;
+};
+
 template <typename T>
 std::pair<BitsType<T>, BitsType<T>> SignAndMagnitude(T x) {
   // For types that represent NaN by -0, (i.e. *fnuz), abs(x) remains -0 without
@@ -420,6 +425,14 @@ struct Heaviside {
       return h0;
     }
     return sign_x ? T(0.0f) : T(1.0f);
+  }
+};
+template <>
+struct Heaviside<float8_e6m2fnu> {
+  float8_e6m2fnu operator()(float8_e6m2fnu x, float8_e6m2fnu h0) {
+    (void)h0;
+    // Code zero is the positive value 2**-48, not numeric zero.
+    return Eigen::numext::isnan(x) ? x : float8_e6m2fnu::FromRep(0xC0);
   }
 };
 template <typename T>
@@ -524,6 +537,13 @@ struct Sign {
       return a;
     }
     return sign_a ? T(-1) : T(1);
+  }
+};
+template <>
+struct Sign<float8_e6m2fnu> {
+  float8_e6m2fnu operator()(float8_e6m2fnu a) {
+    // Every finite E6M2 value is positive, including encoding 0x00.
+    return Eigen::numext::isnan(a) ? a : float8_e6m2fnu::FromRep(0xC0);
   }
 };
 template <typename T>

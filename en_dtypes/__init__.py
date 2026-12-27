@@ -23,6 +23,7 @@ __all__ = [
     "float6_e2m3",
     "float6_e3m2",
     "float8_e8m0",
+    "float8_e6m2fnu",
     "hifloat8",
     "complex32",
     "real",
@@ -39,6 +40,7 @@ from en_dtypes._en_dtypes_ext import hifloat4_scale
 from en_dtypes._en_dtypes_ext import float6_e2m3
 from en_dtypes._en_dtypes_ext import float6_e3m2
 from en_dtypes._en_dtypes_ext import float8_e8m0
+from en_dtypes._en_dtypes_ext import float8_e6m2fnu
 from en_dtypes._en_dtypes_ext import hifloat8
 from en_dtypes._en_dtypes_ext import complex32
 from en_dtypes._complex import imag
@@ -55,6 +57,7 @@ float6_e2m3: Type[np.generic]
 float6_e3m2: Type[np.generic]
 
 float8_e8m0: Type[np.generic]
+float8_e6m2fnu: Type[np.generic]
 
 hifloat8: Type[np.generic]
 

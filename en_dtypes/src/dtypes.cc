@@ -171,6 +171,22 @@ struct TypeDescriptor<float8_e8m0>
 };
 
 template <>
+struct TypeDescriptor<float8_e6m2fnu>
+    : EnFloatType<float8_e6m2fnu> {
+  typedef float8_e6m2fnu T;
+  static constexpr bool is_floating = true;
+  static constexpr bool is_integral = false;
+  static constexpr const char* kTypeName = "float8_e6m2fnu";
+  static constexpr const char* kQualifiedTypeName =
+      "en_dtypes.float8_e6m2fnu";
+  static constexpr const char* kTpDoc =
+      "float8_e6m2fnu floating-point values";
+  static constexpr char kNpyDescrKind = 'V';
+  static constexpr char kNpyDescrType = '8';
+  static constexpr char kNpyDescrByteorder = '=';
+};
+
+template <>
 struct TypeDescriptor<complex32>
     : EnComplexType<complex32> {
   typedef complex32 T;
@@ -286,6 +302,10 @@ bool Initialize() {
     return false;
   }
 
+  if (!RegisterFloatDtype<float8_e6m2fnu>(numpy.get())) {
+    return false;
+  }
+
   if (!RegisterFloatDtype<hifloat8>(numpy.get())) {
     return false;
   }
@@ -364,6 +384,12 @@ extern "C" EXPORT_SYMBOL PyObject* PyInit__en_dtypes_ext() {
   if (PyObject_SetAttrString(m.get(), "float8_e8m0",
                             reinterpret_cast<PyObject*>(
                                 TypeDescriptor<float8_e8m0>::type_ptr)) < 0) {
+    return nullptr;
+  }
+
+  if (PyObject_SetAttrString(m.get(), "float8_e6m2fnu",
+                             reinterpret_cast<PyObject*>(
+                                 TypeDescriptor<float8_e6m2fnu>::type_ptr)) < 0) {
     return nullptr;
   }
 
