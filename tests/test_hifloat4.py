@@ -13,15 +13,23 @@
 # limitations under the License.
 
 import pickle
+import warnings
 
 import numpy as np
 import pytest
 
 import en_dtypes as en
+from en_dtypes import hifloat4_dequantize
+from en_dtypes import hifloat4_quantize
+from en_dtypes._hifloat4 import _e6m2_reciprocal
 from en_dtypes._hifloat4 import _hifloat4_scale_from_le_bytes
 from en_dtypes._hifloat4 import _hifloat4_scale_to_le_bytes
 from en_dtypes._hifloat4 import _pack_hifloat4_elements
+from en_dtypes._hifloat4 import _to_bf16
 from en_dtypes._hifloat4 import _unpack_hifloat4_elements
+from tests.hifloat4_reference import _e6m2_reciprocal_division
+from tests.hifloat4_reference import _e6m2_reciprocal_lookup
+from tests.hifloat4_reference import reference_hifx4_axis0
 
 
 HIFLOAT4 = en.hifloat4
@@ -489,3 +497,361 @@ def test_hifloat4_raw_codecs_are_not_public_exports():
   for name in names:
     assert name not in en.__all__
     assert not hasattr(en, name)
+
+
+def _reference_for_axis(x, axis):
+  values = np.asarray(x, dtype=np.float32)
+  axis = axis % values.ndim
+  moved = np.moveaxis(values, axis, 0)
+  row_count = moved.shape[0]
+  other_shape = moved.shape[1:]
+  column_count = int(np.prod(other_shape, dtype=np.intp))
+  matrix = moved.reshape(row_count, column_count)
+  padded_rows = ((row_count + 63) // 64) * 64
+  padded = np.zeros((padded_rows, column_count), dtype=np.float32)
+  padded[:row_count] = matrix
+
+  words, codes, output = reference_hifx4_axis0(padded)
+  scale_shape = (padded_rows // 64,) + other_shape
+  padded_shape = (padded_rows,) + other_shape
+  words = np.moveaxis(words.reshape(scale_shape), 0, axis)
+  codes = np.moveaxis(codes.reshape(padded_shape)[:row_count], 0, axis)
+  output = np.moveaxis(output.reshape(padded_shape)[:row_count], 0, axis)
+  return words, codes, output
+
+
+def _assert_quantize_parity(x, axis):
+  values = np.asarray(x, dtype=np.float32)
+  original = values.copy()
+  expected_words, expected_codes, expected_output = _reference_for_axis(
+      values, axis)
+
+  scale, element = hifloat4_quantize(x, axis=axis)
+  normalized_axis = axis % values.ndim
+  expected_scale_shape = values.shape[:normalized_axis] + (
+      (values.shape[normalized_axis] + 63) // 64,
+  ) + values.shape[normalized_axis + 1:]
+  assert scale.dtype == np.dtype(en.hifloat4_scale)
+  assert scale.shape == expected_scale_shape
+  assert element.dtype == np.dtype(en.hifloat4)
+  assert element.shape == values.shape
+  np.testing.assert_array_equal(scale.view(np.uint32), expected_words)
+  np.testing.assert_array_equal(element.view(np.uint8) & np.uint8(0x0F),
+                                expected_codes)
+
+  output = hifloat4_dequantize(scale, element, axis=axis)
+  assert output.dtype == np.dtype(np.float32)
+  assert output.shape == values.shape
+  np.testing.assert_array_equal(output.view(np.uint32),
+                                expected_output.view(np.uint32))
+  np.testing.assert_array_equal(values, original)
+  return scale, element, output
+
+
+@pytest.mark.parametrize(("shape", "axis"), [
+    ((130, 3), 0),
+    ((3, 70), -1),
+    ((4, 8, 64), -1),
+    ((2, 3, 65, 4), 2),
+])
+def test_quantize_dequantize_fixed_seed_reference_parity(shape, axis):
+  rng = np.random.RandomState(20261227)
+  values = rng.standard_normal(shape).astype(np.float32)
+  scale, element, _ = _assert_quantize_parity(values, axis)
+  if shape == (2, 3, 65, 4):
+    assert element.shape == (2, 3, 65, 4)
+    assert scale.shape == (2, 3, 2, 4)
+
+
+def test_quantize_zero_block_raw_golden():
+  values = np.zeros((64, 2), dtype=np.float32)
+  scale, element, output = _assert_quantize_parity(values, 0)
+  np.testing.assert_array_equal(scale.view(np.uint32), np.zeros((1, 2),
+                                                                  np.uint32))
+  np.testing.assert_array_equal(element.view(np.uint8),
+                                np.zeros((64, 2), np.uint8))
+  np.testing.assert_array_equal(output.view(np.uint32),
+                                np.zeros((64, 2), np.uint32))
+
+
+def test_quantize_s1p2_half_away_saturation_and_sign_golden():
+  values = np.zeros(64, dtype=np.float32)
+  magnitudes = np.array(
+      [0.125, 0.375, 0.625, 0.875, 1.125, 1.375, 1.625, 1.875],
+      dtype=np.float32)
+  values[:8] = magnitudes
+  values[8:16] = -magnitudes
+  values[63] = 7.0
+
+  scale, element, output = _assert_quantize_parity(values, 0)
+  assert int(scale.view(np.uint32)[0]) & 0xFF == 0xC0
+  expected_magnitude_codes = np.array([1, 2, 3, 4, 5, 6, 7, 7],
+                                      dtype=np.uint8)
+  expected_codes = np.concatenate(
+      (expected_magnitude_codes, expected_magnitude_codes | np.uint8(8)))
+  np.testing.assert_array_equal(element.view(np.uint8)[:16], expected_codes)
+  expected_output = np.concatenate((expected_magnitude_codes.astype(np.float32),
+                                    -expected_magnitude_codes.astype(np.float32)))
+  np.testing.assert_array_equal(output[:16] * np.float32(4), expected_output)
+
+
+def test_quantize_peak_thresholds_raw_golden():
+  values = np.zeros(64, dtype=np.float32)
+  values[63] = 7.0
+  values[0] = 4.0
+  values[8] = 2.0
+  values[16] = np.nextafter(np.float32(4), np.float32(0), dtype=np.float32)
+  values[24] = np.nextafter(np.float32(2), np.float32(0), dtype=np.float32)
+  values[32] = np.nextafter(np.float32(4), np.float32(np.inf), dtype=np.float32)
+
+  scale, _, _ = _assert_quantize_parity(values, 0)
+  word = int(scale.view(np.uint32)[0])
+  assert word & 0xFF == 0xC0
+  assert (word >> 8) & 0xFF == 0x91
+  assert (word >> 16) & 0xFFFF == 0x8115
+
+
+@pytest.mark.parametrize(("value", "expected"), [
+    (0.998046875, 1.0),
+    (1.12890625, 1.125),
+])
+def test_bf16_midpoints_round_nearest_even(value, expected):
+  actual = np.float32(_to_bf16(np.float32(value)))
+  np.testing.assert_array_equal(actual.view(np.uint32),
+                                np.float32(expected).view(np.uint32))
+
+
+def test_quantize_e6m2_clamps_and_rounding_midpoints_golden():
+  reciprocal_seven = np.float32(73.0 / 512.0)
+  targets = [
+      2.0 ** -48,
+      1.125 * 2.0 ** -48,
+      1.1328125 * 2.0 ** -48,
+      1.125,
+      1.1328125,
+      1.375,
+      49152.0,
+      50000.0,
+  ]
+  maxima = [np.float32(2.0 ** -48)]
+  maxima.extend(np.float32(target / reciprocal_seven) for target in targets)
+  values = np.zeros((64, len(maxima)), dtype=np.float32)
+  values[63] = maxima
+
+  scale, _, _ = _assert_quantize_parity(values, 0)
+  expected_codes = np.array([0, 0, 0, 1, 192, 193, 194, 254, 254],
+                            dtype=np.uint32)
+  np.testing.assert_array_equal(scale.view(np.uint32) & np.uint32(0xFF),
+                                expected_codes.reshape(1, -1))
+
+
+@pytest.mark.parametrize("dtype", [
+    np.float16,
+    np.float32,
+    np.float64,
+    np.int8,
+    np.int64,
+    np.uint8,
+    np.uint64,
+    "list",
+])
+def test_quantize_source_dtypes_have_one_float32_coercion(dtype):
+  integers = (np.arange(130, dtype=np.int16).reshape(65, 2) % 8)
+  baseline = integers.astype(np.float32)
+  expected_scale, expected_element = hifloat4_quantize(baseline, axis=0)
+  expected_output = hifloat4_dequantize(expected_scale, expected_element, axis=0)
+  values = baseline.tolist() if dtype == "list" else baseline.astype(dtype)
+
+  scale, element = hifloat4_quantize(values, axis=0)
+  np.testing.assert_array_equal(scale.view(np.uint32),
+                                expected_scale.view(np.uint32))
+  np.testing.assert_array_equal(element.view(np.uint8),
+                                expected_element.view(np.uint8))
+  output = hifloat4_dequantize(scale, element, axis=0)
+  np.testing.assert_array_equal(output.view(np.uint32),
+                                expected_output.view(np.uint32))
+  _assert_quantize_parity(values, 0)
+
+
+def test_quantize_non_contiguous_read_only_input_does_not_mutate():
+  storage = (np.arange(3 * 140, dtype=np.float32).reshape(3, 140) % 19)
+  values = storage[:, ::2]
+  values.setflags(write=False)
+  original = values.copy()
+  assert not values.flags.writeable
+  _assert_quantize_parity(values, 1)
+  assert not values.flags.writeable
+  np.testing.assert_array_equal(values, original)
+
+
+def test_dequantize_non_contiguous_read_only_inputs_do_not_mutate():
+  rng = np.random.RandomState(20261227)
+  values = rng.standard_normal((2, 70)).astype(np.float32)
+  scale, element = hifloat4_quantize(values, axis=1)
+  expected = hifloat4_dequantize(scale, element, axis=1)
+
+  scale_storage = np.zeros((2, 4), dtype=np.uint32)
+  scale_words = scale_storage[:, ::2]
+  scale_words[...] = scale.view(np.uint32)
+  strided_scale = scale_words.view(en.hifloat4_scale)
+  element_storage = np.zeros((2, 140), dtype=np.uint8)
+  element_codes = element_storage[:, ::2]
+  element_codes[...] = element.view(np.uint8)
+  strided_element = element_codes.view(en.hifloat4)
+  strided_scale.setflags(write=False)
+  strided_element.setflags(write=False)
+  original_words = scale_words.copy()
+  original_codes = element_codes.copy()
+
+  actual = hifloat4_dequantize(strided_scale, strided_element, axis=1)
+  np.testing.assert_array_equal(actual.view(np.uint32), expected.view(np.uint32))
+  np.testing.assert_array_equal(scale_words, original_words)
+  np.testing.assert_array_equal(element_codes, original_codes)
+  assert not strided_scale.flags.writeable
+  assert not strided_element.flags.writeable
+
+
+@pytest.mark.parametrize(("shape", "axis", "scale_shape"), [
+    ((0, 3), 0, (0, 3)),
+    ((3, 0), -1, (3, 0)),
+    ((2, 0, 4), 1, (2, 0, 4)),
+    ((0, 65), 1, (0, 2)),
+])
+def test_quantize_dequantize_empty_axes(shape, axis, scale_shape):
+  values = np.zeros(shape, dtype=np.float32)
+  scale, element = hifloat4_quantize(values, axis=axis)
+  assert scale.shape == scale_shape
+  assert element.shape == shape
+  assert scale.dtype == np.dtype(en.hifloat4_scale)
+  assert element.dtype == np.dtype(en.hifloat4)
+  output = hifloat4_dequantize(scale, element, axis=axis)
+  assert output.shape == shape
+  assert output.dtype == np.dtype(np.float32)
+  assert output.size == 0
+
+
+@pytest.mark.parametrize("values", [
+    np.array([True, False], dtype=np.bool_),
+    np.array([1 + 2j], dtype=np.complex64),
+    np.array([1], dtype=object),
+    np.array(["1"], dtype=np.str_),
+])
+def test_quantize_rejects_complex_bool_object_and_string(values):
+  original = values.copy()
+  with pytest.raises(TypeError):
+    hifloat4_quantize(values)
+  np.testing.assert_array_equal(values, original)
+
+
+@pytest.mark.parametrize("axis", [2, -3])
+def test_quantize_rejects_out_of_range_axis(axis):
+  with pytest.raises(ValueError):
+    hifloat4_quantize(np.zeros((2, 3), dtype=np.float32), axis=axis)
+
+
+def test_quantize_rejects_scalar_and_noninteger_axis():
+  with pytest.raises(ValueError):
+    hifloat4_quantize(np.array(1, dtype=np.float32))
+  with pytest.raises(TypeError):
+    hifloat4_quantize(np.zeros(64, dtype=np.float32), axis=1.5)
+
+
+@pytest.mark.parametrize("dtype", [np.uint32, np.float32, en.hifloat4])
+def test_dequantize_rejects_wrong_scale_dtype(dtype):
+  scale = np.zeros((2, 1), dtype=dtype)
+  element = np.zeros((2, 64), dtype=en.hifloat4)
+  with pytest.raises(TypeError):
+    hifloat4_dequantize(scale, element)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.float32, en.float4_e1m2])
+def test_dequantize_rejects_wrong_element_dtype(dtype):
+  scale = np.zeros((2, 1), dtype=en.hifloat4_scale)
+  element = np.zeros((2, 64), dtype=dtype)
+  with pytest.raises(TypeError):
+    hifloat4_dequantize(scale, element)
+
+
+@pytest.mark.parametrize("scale_shape", [(2, 1), (2, 3), (1, 2), (2, 2, 1), ()])
+def test_dequantize_rejects_mismatched_scale_shape(scale_shape):
+  scale = np.zeros(scale_shape, dtype=en.hifloat4_scale)
+  element = np.zeros((2, 65), dtype=en.hifloat4)
+  with pytest.raises(ValueError):
+    hifloat4_dequantize(scale, element)
+
+
+@pytest.mark.parametrize("axis", [2, -3])
+def test_dequantize_rejects_out_of_range_axis(axis):
+  scale = np.zeros((2, 1), dtype=en.hifloat4_scale)
+  element = np.zeros((2, 64), dtype=en.hifloat4)
+  with pytest.raises(ValueError):
+    hifloat4_dequantize(scale, element, axis=axis)
+
+
+def test_dequantize_rejects_scalar_and_noninteger_axis():
+  with pytest.raises(ValueError):
+    hifloat4_dequantize(np.zeros((), dtype=en.hifloat4_scale),
+                        np.zeros((), dtype=en.hifloat4))
+  with pytest.raises(TypeError):
+    hifloat4_dequantize(np.zeros(1, dtype=en.hifloat4_scale),
+                        np.zeros(64, dtype=en.hifloat4), axis=1.5)
+
+
+def test_dequantize_nan_scale_propagates_to_all_64_positions():
+  words = np.array([[0x000000FF, 0xA55A00FF]], dtype=np.uint32)
+  scale = words.view(en.hifloat4_scale)
+  codes = np.arange(128, dtype=np.uint8).reshape(64, 2) % 16
+  codes[0, 0] = 0
+  element = codes.view(en.hifloat4)
+  output = hifloat4_dequantize(scale, element, axis=0)
+  assert output.shape == (64, 2)
+  assert output.dtype == np.dtype(np.float32)
+  assert np.isnan(output).all()
+  assert np.count_nonzero(codes == 0) > 0
+
+
+@pytest.mark.parametrize("value", [np.nan, np.inf, -np.inf])
+def test_quantize_nonfinite_matches_reference(value):
+  values = np.zeros((64, 2), dtype=np.float32)
+  values[0, 0] = value
+  with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    _assert_quantize_parity(values, 0)
+
+
+def test_e6m2_reciprocal_lookup_and_bf16_division_all_finite_codes():
+  compared = 0
+  for code in range(255):
+    division = np.float32(_e6m2_reciprocal_division(code))
+    reference_lookup = np.float32(_e6m2_reciprocal_lookup(code))
+    product_lookup = np.float32(_e6m2_reciprocal(code))
+    expected_bits = int(division.view(np.uint32)) >> 16
+    assert int(reference_lookup.view(np.uint32)) >> 16 == expected_bits, code
+    assert int(product_lookup.view(np.uint32)) >> 16 == expected_bits, code
+    compared += 1
+  assert compared == 255
+
+
+def test_public_surface_has_exactly_five_hifloat4_additions():
+  baseline = {
+      "__version__",
+      "finfo",
+      "float4_e2m1",
+      "float4_e1m2",
+      "float6_e2m3",
+      "float6_e3m2",
+      "float8_e8m0",
+      "hifloat8",
+      "complex32",
+      "real",
+      "imag",
+  }
+  additions = {
+      "hifloat4",
+      "hifloat4_scale",
+      "float8_e6m2fnu",
+      "hifloat4_quantize",
+      "hifloat4_dequantize",
+  }
+  assert set(en.__all__) == baseline | additions
+  assert len(en.__all__) == len(baseline | additions)

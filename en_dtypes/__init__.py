@@ -24,6 +24,8 @@ __all__ = [
     "float6_e3m2",
     "float8_e8m0",
     "float8_e6m2fnu",
+    "hifloat4_quantize",
+    "hifloat4_dequantize",
     "hifloat8",
     "complex32",
     "real",
@@ -33,6 +35,8 @@ __all__ = [
 from typing import Type
 
 from en_dtypes._finfo import finfo
+from en_dtypes._hifloat4 import hifloat4_dequantize
+from en_dtypes._hifloat4 import hifloat4_quantize
 from en_dtypes._en_dtypes_ext import float4_e2m1
 from en_dtypes._en_dtypes_ext import float4_e1m2
 from en_dtypes._en_dtypes_ext import hifloat4
