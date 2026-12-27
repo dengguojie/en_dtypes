@@ -184,6 +184,64 @@ def test_logical_ufuncs_match_float64(dtype, bits):
     )
 
 
+E8M0_MIXED_LOGICAL_TYPES = (
+    np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32,
+    np.int64, np.uint64, np.float16, np.float32, np.float64, np.longdouble,
+    np.complex64, np.complex128, np.clongdouble,
+)
+
+
+@pytest.mark.parametrize("form", ["scalar", "zero_dim", "shaped"])
+def test_e8m0_mixed_logical_operations_use_original_truth_values(form):
+  values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
+  operands = [
+      ("python_bool", None, False, True),
+      ("python_int", None, 0, 1),
+      ("python_float", None, 0.0, 1.0),
+      ("python_complex", None, 0j, 1j),
+  ]
+  operands += [
+      (np.dtype(source_type).name, source_type, 0, 1j if
+       np.issubdtype(source_type, np.complexfloating) else 1)
+      for source_type in E8M0_MIXED_LOGICAL_TYPES
+  ]
+  for label, source_type, false_value, true_value in operands:
+    if source_type is None and form != "scalar":
+      continue
+    for raw_value, other_truth in ((false_value, False), (true_value, True)):
+      if form == "scalar":
+        other = raw_value if source_type is None else source_type(raw_value)
+      elif form == "zero_dim":
+        other = np.asarray(raw_value, dtype=source_type)
+      else:
+        other = np.asarray([raw_value], dtype=source_type)
+      expected = {
+          np.logical_and: np.full(256, other_truth, dtype=bool),
+          np.logical_or: np.ones(256, dtype=bool),
+          np.logical_xor: np.full(256, not other_truth, dtype=bool),
+      }
+      for op, expected_truth in expected.items():
+        for left, right, order in ((values, other, "custom-left"),
+                                   (other, values, "custom-right")):
+          actual = op(left, right)
+          message = f"{form} {label}={raw_value}: {op.__name__} {order}"
+          assert actual.dtype == np.dtype(bool), message
+          np.testing.assert_array_equal(actual, expected_truth, err_msg=message)
+
+
+def test_e8m0_same_dtype_logical_operations_cover_every_code_pair():
+  values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
+  expected = {
+      np.logical_and: np.ones((256, 256), dtype=bool),
+      np.logical_or: np.ones((256, 256), dtype=bool),
+      np.logical_xor: np.zeros((256, 256), dtype=bool),
+  }
+  for op, expected_truth in expected.items():
+    actual = op(values[:, None], values[None, :])
+    assert actual.dtype == np.dtype(bool)
+    np.testing.assert_array_equal(actual, expected_truth, err_msg=op.__name__)
+
+
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)
 def test_truthiness_apis_match_float64(dtype, bits):
   codes = np.arange(1 << bits, dtype=np.uint8)

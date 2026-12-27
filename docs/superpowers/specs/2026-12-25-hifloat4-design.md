@@ -361,18 +361,18 @@ exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
 identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
 contracts above.
 
-After the accepted review fixes, local source validation under NumPy 1.26.4
-completed with 427 passed, one skipped torch-dependent test, and only the two
-pre-existing complex32 warnings. The complete 59-test E6M2 module and ten
-focused high-storage-bit `nextafter` regressions also passed in a
-UBSan-instrumented build with no sanitizer diagnostics; a normal optimized
-build was restored afterward. The rebuilt sdist contains the HiFloat4 Python
-module and C++ headers, every tracked test and the instrumented reference, and
-all license/notice files, with no probe files. Installation of that sdist into
-a fresh isolated NumPy 1.26.4 environment and execution of the tests extracted
-from the same archive also completed with 427 passed, one skipped
-torch-dependent test, and the same two warnings. The imported extension was
-verified to come from that environment rather than the source or editable
+After the accepted review fixes through round 3, local source validation under
+NumPy 1.26.4 completed with 445 passed, one skipped torch-dependent test, and
+only the two pre-existing complex32 warnings. The complete 73-test E6M2 module,
+68-test published-dtype module, and 194-test HiFloat4 module (335 tests total)
+also passed in a UBSan-instrumented build with no sanitizer diagnostics; a
+normal optimized build was restored afterward. The rebuilt sdist contains the
+HiFloat4 Python module and C++ headers, every tracked test and the instrumented
+reference, and all license/notice files, with no probe files. Installation of
+that sdist into a fresh isolated NumPy 1.26.4 environment and execution of the
+tests extracted from the same archive also completed with 445 passed, one
+skipped torch-dependent test, and the same two warnings. The imported extension
+was verified to come from that environment rather than the source or editable
 build.
 
 The review fixes cover arbitrary-high-bit Float4/Float6/HiFloat4 comparisons,
@@ -389,6 +389,20 @@ representation. Direct C++ and NumPy E6M2 integer casts now share one exact
 bit-based checked helper, with direct-C++ compile-time assertions, and the
 integer regression matrix covers every destination character `bBhHiIlLqQ`.
 
+Round 3 fixes mixed logical operations for E6M2 and E8M0 with explicit loops for
+both operand orders and built-in boolean, integer, real-floating, and complex
+types. These loops evaluate the original operands' truth values before any
+custom-dtype conversion, return boolean outputs, and leave same-dtype logical
+operations and arithmetic/comparison registrations unchanged. The E8M0
+correction is a separately evidenced pre-existing published-dtype root bug; its
+scalar and array numerical cast semantics are unchanged. Native integer
+construction directly from E6M2 custom-scalar sequences remains a documented
+exception because NumPy's scalar conversion has no destination-aware,
+dtype-local hook for the checked ndarray policy. README recommends materializing
+E6M2 and then casting, and exhaustive regressions cover that portable path for
+all 256 codes and every destination character without pinning unstable direct
+constructor wraps.
+
 The round-2 performance review measured `(64,1024)` quantization/dequantization
 at 0.238299/0.0555576 seconds on the local AArch64 host. Its all-group
 vectorization prototype showed 112.1x/37.9x speedups, but also 4.69x/6.79x peak
@@ -396,7 +410,14 @@ memory growth and a 22% single-group dequantization regression. The prototype
 was not adopted: future optimization requires bounded group/column blocks, a
 small-group fallback, exact finite/nonfinite/raw/axis/empty parity, and fresh
 memory/timing measurements. These are host NumPy measurements, not NPU/device
-results, and the specification has no throughput requirement.
+results, and the specification has no throughput requirement. The round-3
+review's temporary adaptive16K candidate measured 98.6-100.7x quantization and
+45.8-46.0x dequantization speedups on large full groups on that host, with
+1.90x/2.60x current peak allocations at 65,536 values and a single-unit
+fallback. It was not adopted in this correctness wave. Any future optimization
+must be independently scoped, preserve exact operation order and full parity,
+and be validated on both architectures and supported NumPy versions; no
+throughput or device-performance guarantee exists.
 
 The final non-finite contract accepts +Inf/-Inf and post-float32 raw canonical
 quiet NaNs `0x7FC00000`/`0xFFC00000`; affected groups and public NaN-scale

@@ -753,6 +753,46 @@ bool RegisterFloatCasts() {
   return true;
 }
 
+template <typename T, typename OtherT, template <typename> class Functor>
+bool RegisterMixedLogicalUFunc(PyObject* numpy, const char* name) {
+  return RegisterUFunc<BinaryUFunc2<T, OtherT, bool, Functor<T>>, T>(numpy,
+                                                                      name) &&
+         RegisterUFunc<BinaryUFunc2<OtherT, T, bool, Functor<T>>, T>(numpy,
+                                                                      name);
+}
+
+template <typename T, typename OtherT>
+bool RegisterMixedLogicalUFuncsForType(PyObject* numpy) {
+  return RegisterMixedLogicalUFunc<T, OtherT, ufuncs::LogicalAnd>(
+             numpy, "logical_and") &&
+         RegisterMixedLogicalUFunc<T, OtherT, ufuncs::LogicalOr>(
+             numpy, "logical_or") &&
+         RegisterMixedLogicalUFunc<T, OtherT, ufuncs::LogicalXor>(
+             numpy, "logical_xor");
+}
+
+template <typename T>
+bool RegisterMixedLogicalUFuncs(PyObject* numpy) {
+  return RegisterMixedLogicalUFuncsForType<T, bool>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, signed char>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, unsigned char>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, short>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, unsigned short>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, int>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, unsigned int>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, long>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, unsigned long>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, long long>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, unsigned long long>(numpy) &&  // NOLINT
+         RegisterMixedLogicalUFuncsForType<T, Eigen::half>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, float>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, double>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, long double>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, std::complex<float>>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, std::complex<double>>(numpy) &&
+         RegisterMixedLogicalUFuncsForType<T, std::complex<long double>>(numpy);
+}
+
 template <typename T>
 bool RegisterFloatUFuncs(PyObject* numpy) {
   bool ok =
@@ -872,6 +912,10 @@ bool RegisterFloatUFuncs(PyObject* numpy) {
                                                                 "nextafter") &&
       RegisterUFunc<UnaryUFunc<T, T, ufuncs::Spacing<T>>, T>(numpy, "spacing");
 
+  if constexpr (std::is_same_v<T, float8_e6m2fnu> ||
+                std::is_same_v<T, float8_e8m0>) {
+    return ok && RegisterMixedLogicalUFuncs<T>(numpy);
+  }
   return ok;
 }
 

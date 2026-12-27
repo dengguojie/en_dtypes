@@ -700,25 +700,36 @@ struct Fmin {
 };
 
 template <typename T>
+bool LogicalTruthValue(T a) {
+  if constexpr (is_complex_v<T>) {
+    return a.real() != 0 || a.imag() != 0;
+  } else {
+    return static_cast<bool>(a);
+  }
+}
+template <typename T>
 struct LogicalNot {
   npy_bool operator()(T a) { return !static_cast<bool>(a); }
 };
 template <typename T>
 struct LogicalAnd {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) && static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) && LogicalTruthValue(b);
   }
 };
 template <typename T>
 struct LogicalOr {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) || static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) || LogicalTruthValue(b);
   }
 };
 template <typename T>
 struct LogicalXor {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) ^ static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) ^ LogicalTruthValue(b);
   }
 };
 

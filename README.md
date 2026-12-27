@@ -154,6 +154,18 @@ For integer conversions, array casts truncate finite in-range values toward
 zero and produce zero for NaN or out-of-range values. Scalar `int()` truncates
 finite values and raises `ValueError` for NaN.
 
+Constructing a native integer array directly from a sequence of E6M2 custom
+scalars, such as `np.array([scalar], dtype=np.int8)`, bypasses the checked
+ndarray cast. Finite overflow can therefore wrap in a target-dependent way and
+NaN can raise instead of producing zero. Do not rely on that constructor for
+checked conversion. Materialize the E6M2 values first and then cast, including
+for 0-d or one-element inputs:
+
+```python
+values = [scalar]
+result = np.asarray(values, dtype=float8_e6m2fnu).astype(destination)
+```
+
 Use the two-tensor API for quantization and dequantization:
 
 ```python
