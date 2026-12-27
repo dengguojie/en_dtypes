@@ -19,12 +19,30 @@ from typing import Tuple
 
 import numpy as np
 
+from en_dtypes._en_dtypes_ext import float4_e2m1
+from en_dtypes._en_dtypes_ext import float4_e1m2
 from en_dtypes._en_dtypes_ext import hifloat4
 from en_dtypes._en_dtypes_ext import hifloat4_scale
+from en_dtypes._en_dtypes_ext import float6_e2m3
+from en_dtypes._en_dtypes_ext import float6_e3m2
+from en_dtypes._en_dtypes_ext import float8_e8m0
+from en_dtypes._en_dtypes_ext import float8_e6m2fnu
+from en_dtypes._en_dtypes_ext import hifloat8
 
 
 _HIFLOAT4_DTYPE = np.dtype(hifloat4)
 _HIFLOAT4_SCALE_DTYPE = np.dtype(hifloat4_scale)
+_REAL_CUSTOM_FLOAT_DTYPES = frozenset(
+    np.dtype(dtype) for dtype in (
+        float4_e2m1,
+        float4_e1m2,
+        hifloat4,
+        float6_e2m3,
+        float6_e3m2,
+        float8_e8m0,
+        float8_e6m2fnu,
+        hifloat8,
+    ))
 
 
 def _pack_hifloat4_elements(element: np.ndarray) -> np.ndarray:
@@ -132,7 +150,8 @@ def _reject_unsupported_nan_encodings(values):
     word = int(words[unsupported][0])
     raise ValueError(
         "unsupported NaN encoding 0x{:08X}; only signed canonical quiet "
-        "NaN 0x7FC00000 is exactly representable".format(word))
+        "NaNs 0x7FC00000 and 0xFFC00000 are exactly representable".format(
+            word))
 
 
 def _to_bf16(value):
@@ -256,7 +275,8 @@ def _quantize_axis0(values):
 def hifloat4_quantize(x, axis=-1):
   """Quantizes real numeric input into HiFloat4 scale and element arrays."""
   source = np.asarray(x)
-  if source.dtype.kind not in "fiu":
+  if (source.dtype.kind not in "fiu" and
+      source.dtype not in _REAL_CUSTOM_FLOAT_DTYPES):
     raise TypeError("x must contain real numeric values")
   values = np.asarray(source, dtype=np.float32)
   axis = _normalize_axis(axis, values.ndim)

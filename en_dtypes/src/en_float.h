@@ -198,8 +198,12 @@ PyObject* PyEnFloat_Float(PyObject* self) {
 template <typename T>
 PyObject* PyEnFloat_Int(PyObject* self) {
   T x = PyEnFloat_EnFloat<T>(self);
-  long y = static_cast<long>(static_cast<float>(x));  // NOLINT
-  return PyLong_FromLong(y);
+  if constexpr (std::is_same_v<T, float8_e6m2fnu>) {
+    return PyLong_FromDouble(static_cast<double>(static_cast<float>(x)));
+  } else {
+    long y = static_cast<long>(static_cast<float>(x));  // NOLINT
+    return PyLong_FromLong(y);
+  }
 }
 
 // Negates a PyEnFloat.
@@ -607,6 +611,24 @@ float CastToFloat(T value) {
   }
 }
 
+template <typename To>
+To CastE6M2ToInteger(float8_e6m2fnu from) {
+  static_assert(std::is_integral_v<To> && !std::is_same_v<To, bool>,
+                "E6M2 checked casts require a non-bool integer destination");
+  if (from.rep() == 0xFF) {
+    return To{0};
+  }
+  // Finite E6M2 values are nonnegative and at most 49152, so this truncation
+  // is defined. Compare integer bounds exactly rather than through a rounded
+  // floating-point destination maximum.
+  const uint32_t truncated = static_cast<uint32_t>(static_cast<float>(from));
+  if (static_cast<uint64_t>(truncated) >
+      static_cast<uint64_t>(std::numeric_limits<To>::max())) {
+    return To{0};
+  }
+  return static_cast<To>(truncated);
+}
+
 // Performs a NumPy array cast from type 'From' to 'To'.
 template <typename From, typename To>
 void NPyCast(void* from_void, void* to_void, npy_intp n, void* fromarr,
@@ -615,8 +637,11 @@ void NPyCast(void* from_void, void* to_void, npy_intp n, void* fromarr,
       reinterpret_cast<typename TypeDescriptor<From>::T*>(from_void);
   auto* to = reinterpret_cast<typename TypeDescriptor<To>::T*>(to_void);
   for (npy_intp i = 0; i < n; ++i) {
-    if constexpr (std::is_same_v<From, double> ||
-                  std::is_same_v<From, long double>) {
+    if constexpr (std::is_same_v<From, float8_e6m2fnu> &&
+                  std::is_integral_v<To> && !std::is_same_v<To, bool>) {
+      to[i] = CastE6M2ToInteger<To>(from[i]);
+    } else if constexpr (std::is_same_v<From, double> ||
+                         std::is_same_v<From, long double>) {
       to[i] = static_cast<typename TypeDescriptor<To>::T>(
           static_cast<To>(from[i]));
     } else {

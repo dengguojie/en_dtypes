@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import operator
 import pickle
 import warnings
 
@@ -105,6 +106,47 @@ def _hifloat4_code(value):
   return int(np.asarray(value, dtype=HIFLOAT4).view(np.uint8)) & 0x0F
 
 
+@pytest.mark.parametrize("dtype,bits", [
+    (HIFLOAT4, 4),
+    (en.float4_e2m1, 4),
+    (en.float4_e1m2, 4),
+    (en.float6_e2m3, 6),
+    (en.float6_e3m2, 6),
+])
+def test_arbitrary_high_storage_bits_full_comparison_matrix(dtype, bits):
+  del bits  # Every physical byte is covered, including unused high bits.
+  values = np.arange(256, dtype=np.uint8).view(dtype)
+  floats = values.astype(np.float64)
+  for op in (np.equal, np.not_equal, np.less, np.less_equal, np.greater,
+             np.greater_equal):
+    np.testing.assert_array_equal(
+        op(values[:, None], values[None, :]),
+        op(floats[:, None], floats[None, :]),
+        err_msg=f"{dtype.__name__}: {op.__name__}")
+
+
+@pytest.mark.parametrize("dtype,bits", [
+    (HIFLOAT4, 4),
+    (en.float4_e2m1, 4),
+    (en.float4_e1m2, 4),
+    (en.float6_e2m3, 6),
+    (en.float6_e3m2, 6),
+])
+def test_arbitrary_high_storage_bits_scalar_comparisons(dtype, bits):
+  low = 0x01
+  high = low | (1 << bits)
+  left = dtype(np.array(low, dtype=np.uint8).view(dtype))
+  right = dtype(np.array(high, dtype=np.uint8).view(dtype))
+  assert int(np.asarray(left, dtype=dtype).view(np.uint8)) == low
+  assert int(np.asarray(right, dtype=dtype).view(np.uint8)) == high
+  assert float(left) == float(right)
+  for op in (operator.eq, operator.ne, operator.lt, operator.le, operator.gt,
+             operator.ge):
+    expected = op(float(left), float(right))
+    assert op(left, right) == expected
+    assert op(right, left) == expected
+
+
 def test_hifloat4_numeric_behavior_matches_float4():
   codes = np.arange(16, dtype=np.uint8)
   hifloat = codes.view(HIFLOAT4)
@@ -184,6 +226,12 @@ def test_hifloat4_scale_construction_and_raw_setitem():
   assert bool(values[2])
   assert np.count_nonzero(values) == 2
   np.testing.assert_array_equal(np.flatnonzero(values), [1, 2])
+
+
+@pytest.mark.parametrize("args", [(3,), (1, 4), (5, 11, 2)])
+def test_hifloat4_scale_arange_is_rejected(args):
+  with pytest.raises(TypeError):
+    np.arange(*args, dtype=HIFLOAT4_SCALE)
 
 
 def test_hifloat4_scale_copy_index_and_pickle_preserve_words():
@@ -673,6 +721,38 @@ def test_quantize_source_dtypes_have_one_float32_coercion(dtype):
   _assert_quantize_parity(values, 0)
 
 
+@pytest.mark.parametrize("dtype", [
+    en.float4_e2m1,
+    en.float4_e1m2,
+    en.hifloat4,
+    en.float6_e2m3,
+    en.float6_e3m2,
+    en.float8_e8m0,
+    en.float8_e6m2fnu,
+    en.hifloat8,
+])
+def test_quantize_accepts_package_real_custom_floats_exactly(dtype):
+  source = np.linspace(0.25, 1.75, 128).astype(np.float32).reshape(64, 2)
+  values = source.astype(dtype)
+  baseline = values.astype(np.float32)
+  expected_scale, expected_element = hifloat4_quantize(baseline, axis=0)
+  expected_output = hifloat4_dequantize(
+      expected_scale, expected_element, axis=0)
+  original = values.view(np.uint8).copy()
+  values.setflags(write=False)
+
+  scale, element = hifloat4_quantize(values, axis=0)
+  output = hifloat4_dequantize(scale, element, axis=0)
+  np.testing.assert_array_equal(scale.view(np.uint32),
+                                expected_scale.view(np.uint32))
+  np.testing.assert_array_equal(element.view(np.uint8),
+                                expected_element.view(np.uint8))
+  np.testing.assert_array_equal(output.view(np.uint32),
+                                expected_output.view(np.uint32))
+  np.testing.assert_array_equal(values.view(np.uint8), original)
+  assert not values.flags.writeable
+
+
 def test_quantize_non_contiguous_read_only_input_does_not_mutate():
   storage = (np.arange(3 * 140, dtype=np.float32).reshape(3, 140) % 19)
   values = storage[:, ::2]
@@ -733,14 +813,17 @@ def test_quantize_dequantize_empty_axes(shape, axis, scale_shape):
 @pytest.mark.parametrize("values", [
     np.array([True, False], dtype=np.bool_),
     np.array([1 + 2j], dtype=np.complex64),
+    np.array([1 + 2j], dtype=en.complex32),
+    SCALE_WORDS.view(en.hifloat4_scale),
+    np.zeros(2, dtype=np.dtype("V1")),
     np.array([1], dtype=object),
     np.array(["1"], dtype=np.str_),
 ])
-def test_quantize_rejects_complex_bool_object_and_string(values):
-  original = values.copy()
+def test_quantize_rejects_non_real_and_arbitrary_void_inputs(values):
+  original = values.tobytes()
   with pytest.raises(TypeError):
     hifloat4_quantize(values)
-  np.testing.assert_array_equal(values, original)
+  assert values.tobytes() == original
 
 
 @pytest.mark.parametrize("axis", [2, -3])
@@ -807,6 +890,8 @@ def test_dequantize_nan_scale_propagates_to_all_64_positions():
   assert output.shape == (64, 2)
   assert output.dtype == np.dtype(np.float32)
   assert np.isnan(output).all()
+  np.testing.assert_array_equal(
+      output.view(np.uint32), np.full((64, 2), 0x7FC00000, dtype=np.uint32))
   assert np.count_nonzero(codes == 0) > 0
 
 
@@ -851,8 +936,11 @@ def test_quantize_rejects_unrepresentable_nan_payload_without_mutation(
   np.testing.assert_array_equal(
       reference_output.view(np.uint32),
       np.full((64, 1), official_word, dtype=np.uint32))
-  with pytest.raises(ValueError, match="0x{:08X}".format(word)):
+  with pytest.raises(ValueError, match="0x{:08X}".format(word)) as exc_info:
     hifloat4_quantize(values, axis=0)
+  message = str(exc_info.value)
+  assert "0x7FC00000" in message
+  assert "0xFFC00000" in message
   np.testing.assert_array_equal(raw, original)
   assert not values.flags.writeable
 

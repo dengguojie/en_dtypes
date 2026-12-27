@@ -197,6 +197,38 @@ def test_e6m2_all_encodings_are_truthy():
   np.testing.assert_array_equal(np.flatnonzero(values), np.arange(256))
 
 
+@pytest.mark.parametrize("destination_dtype", [
+    np.int8,
+    np.uint8,
+    np.int16,
+    np.uint16,
+    np.int64,
+    np.uint64,
+])
+def test_e6m2_every_code_integer_array_cast_is_checked(destination_dtype):
+  limits = np.iinfo(destination_dtype)
+  expected = []
+  for value in EXPECTED_FLOAT64:
+    truncated = np.trunc(value)
+    if (not np.isfinite(value) or truncated < limits.min or
+        truncated > limits.max):
+      expected.append(0)
+    else:
+      expected.append(int(truncated))
+  actual = CODES.view(E6M2).astype(destination_dtype)
+  np.testing.assert_array_equal(
+      actual, np.asarray(expected, dtype=destination_dtype))
+
+
+def test_e6m2_scalar_int_truncates_every_finite_code_and_rejects_nan():
+  for code, value in enumerate(EXPECTED_FLOAT64[:-1]):
+    raw = np.array(code, dtype=np.uint8).view(E6M2)
+    assert int(E6M2(raw)) == int(value), code
+  nan = E6M2(np.array(0xFF, dtype=np.uint8).view(E6M2))
+  with pytest.raises(ValueError):
+    int(nan)
+
+
 def test_e6m2_unary_sign_and_nan_classification():
   values = CODES.view(E6M2)
   np.testing.assert_array_equal(np.positive(values).view(np.uint8), CODES)

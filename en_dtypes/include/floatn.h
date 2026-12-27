@@ -212,7 +212,7 @@ class floatn_base {
     const uint8_t x_abs_bits =
         Eigen::numext::bit_cast<uint8_t>(Eigen::numext::abs(x));
     const uint8_t x_bits = Eigen::numext::bit_cast<uint8_t>(x);
-    const uint8_t x_sign = x_bits ^ x_abs_bits;
+    const uint8_t x_sign = (x_bits ^ x_abs_bits) & sign_mask;
     return {x_sign, x_abs_bits};
   }
 

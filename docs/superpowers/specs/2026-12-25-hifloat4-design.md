@@ -4,7 +4,7 @@ Date: 2026-12-25
 Updated: 2026-12-27
 Branch: `feature/hifloat4`
 Implementation baseline: `20f4235`
-Status: Approved by user on 2026-12-27; implementation and local source/sdist validation complete; dual-architecture dry run and final whole-branch review pending
+Status: Approved by user on 2026-12-27; accepted multi-angle review findings addressed and local source/sdist validation complete; external dual-architecture dry run pending
 
 ## Intent
 
@@ -361,14 +361,27 @@ exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
 identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
 contracts above.
 
-Local source validation under NumPy 1.26.4 completed with 382 passed, one
-skipped torch-dependent test, and only the two pre-existing complex32 warnings.
-The sdist contains the HiFloat4 Python module and C++ header, every tracked test
-and the instrumented reference, and all license/notice files. Installation of
-that sdist into a fresh isolated NumPy 1.26.4 environment also completed with
-382 passed, one skipped torch-dependent test, and the same two warnings. The
+After the accepted multi-angle review fixes, local source validation under
+NumPy 1.26.4 completed with 413 passed, one skipped torch-dependent test, and
+only the two pre-existing complex32 warnings. The complete E6M2 test module
+also passed all 55 tests in a UBSan-instrumented build with no sanitizer
+diagnostics; a normal optimized build was restored afterward. The rebuilt
+sdist contains the HiFloat4 Python module and C++ header, every tracked test and
+the instrumented reference, and all license/notice files, with no probe files.
+Installation of that sdist into a fresh isolated NumPy 1.26.4 environment and
+execution of the tests extracted from the same archive also completed with 413
+passed, one skipped torch-dependent test, and the same two warnings. The
 imported extension was verified to come from that environment rather than the
 source or editable build.
+
+The review fixes cover arbitrary-high-bit Float4/Float6/HiFloat4 comparisons,
+opaque-scale `arange` rejection, checked E6M2 integer conversion, explicit
+acceptance of the package's eight real custom floating dtypes, standalone E6M2
+user documentation, exact NaN-scale output bits and error text, overlap-safe
+non-swapping scale copies, and sdist test/reference verification. The shared
+Float4/Float6 comparison correction is separately recorded as a pre-existing
+root bug exposed by HiFloat4's arbitrary-high-nibble view contract, not as a new
+numerical-algorithm or unrelated conversion-policy change.
 
 The final non-finite contract accepts +Inf/-Inf and post-float32 raw canonical
 quiet NaNs `0x7FC00000`/`0xFFC00000`; affected groups and public NaN-scale
@@ -377,6 +390,8 @@ rejected with `ValueError` before quantization without input mutation because
 official noncanonical payloads cannot fit the raw E6M2-scale/S1P2-element
 model.
 
-The dual-architecture release dry run and final whole-branch review remain
-pending. No TTK/GE/ACL integration, ACL 42/43 mapping, HiFloat4 hardware
-execution, or physically 4.5-bit typed host storage is claimed.
+The multi-angle review findings are addressed locally, but the external
+final-SHA dual-architecture release dry run remains pending; no external CI
+success or final merge clearance is claimed. No TTK/GE/ACL integration, ACL
+42/43 mapping, HiFloat4 hardware execution, or physically 4.5-bit typed host
+storage is claimed.

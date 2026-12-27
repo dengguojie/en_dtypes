@@ -250,7 +250,7 @@ int NPyEnHiFloat4Scale_SetItem(PyObject* item, void* data, void* arr) {
 template <typename T>
 void NPyEnHiFloat4Scale_CopySwap(void* dst, void* src, int swap, void* arr) {
   if (src) {
-    std::memcpy(dst, src, sizeof(T));
+    std::memmove(dst, src, sizeof(T));
   }
   if (swap) {
     ByteSwapWord(dst);
@@ -278,7 +278,7 @@ void NPyEnHiFloat4Scale_CopySwapN(void* dstv, npy_intp dstride, void* srcv,
       ByteSwapWord(output);
     }
   } else if (dstride == sizeof(T) && sstride == sizeof(T)) {
-    std::memcpy(dst, src, n * sizeof(T));
+    std::memmove(dst, src, n * sizeof(T));
   } else {
     for (npy_intp i = 0; i < n; ++i) {
       std::memcpy(dst + i * dstride, src + i * sstride, sizeof(T));
@@ -291,14 +291,6 @@ npy_bool NPyEnHiFloat4Scale_NonZero(void* data, void* arr) {
   T value;
   std::memcpy(&value, data, sizeof(T));
   return value.word != 0;
-}
-
-template <typename T>
-int NPyEnHiFloat4Scale_Fill(void* buffer, npy_intp length, void* ignored) {
-  if (length > 0) {
-    std::memset(buffer, 0, length * sizeof(T));
-  }
-  return 0;
 }
 
 }  // namespace en_hifloat4_detail
@@ -364,7 +356,6 @@ bool RegisterHiFloat4ScaleDtype(PyObject* numpy) {
   arr_funcs.copyswap = detail::NPyEnHiFloat4Scale_CopySwap<T>;
   arr_funcs.copyswapn = detail::NPyEnHiFloat4Scale_CopySwapN<T>;
   arr_funcs.nonzero = detail::NPyEnHiFloat4Scale_NonZero<T>;
-  arr_funcs.fill = detail::NPyEnHiFloat4Scale_Fill<T>;
 
   // NumPy 1.x retains the prototype, while NumPy 2.x allocates and owns the
   // registered descriptor. Keep the static prototype alive for both.

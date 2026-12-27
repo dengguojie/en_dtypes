@@ -134,6 +134,26 @@ private raw codec instead packs even/odd element indices into low/high nibbles
 and encodes scale words as little-endian `[E6M2, E1_8, E1_16 low, E1_16 high]`
 bytes. That packed representation is separate from the public typed arrays.
 
+#### Standalone E6M2 conversion
+
+`float8_e6m2fnu` is unsigned, with six exponent bits, two mantissa bits, and
+exponent bias 48. Codes `0x00..0xFE` are finite and `0xFF` is NaN; there is no
+sign, zero, infinity, or subnormal encoding. Its minimum is `2**-48` and its
+maximum is `49152`.
+
+Direct conversion of NaN, either infinity, either signed zero, a negative value,
+or a positive value below `2**-48` produces NaN. Other inputs use nearest-even
+rounding: the lower midpoint `1.125 * 2**-48` rounds to `0x00` (and the value
+immediately above it to `0x01`), while the upper midpoint `53248` rounds to
+`0xFE` and values above it produce NaN. Arithmetic results follow the same
+rules, so an exact zero, negative result, or unrepresentable underflow/overflow
+can produce NaN. This differs from HiFloat4 quantization, which deliberately
+clamps its positive base scale to the E6M2 minimum/maximum before rounding.
+
+For integer conversions, array casts truncate finite in-range values toward
+zero and produce zero for NaN or out-of-range values. Scalar `int()` truncates
+finite values and raises `ValueError` for NaN.
+
 Use the two-tensor API for quantization and dequantization:
 
 ```python
