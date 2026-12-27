@@ -830,9 +830,9 @@ struct numeric_limits_float8_e6m2fnu : public numeric_limits_floatn_base {
   static constexpr float8_e6m2fnu epsilon() {
     return float8_e6m2fnu::FromRep(0xB8);
   }
-  // 0.125, the maximum error in ULPs for round-to-nearest.
+  // 0.5, the maximum error in ULPs for round-to-nearest.
   static constexpr float8_e6m2fnu round_error() {
-    return float8_e6m2fnu::FromRep(0xB4);
+    return float8_e6m2fnu::FromRep(0xBC);
   }
   static constexpr float8_e6m2fnu infinity() {
     return float8_e6m2fnu::FromRep(0xFF);
@@ -880,6 +880,11 @@ struct numeric_limits<en_dtypes::floatn_internal::float8_e8m0>
 template <>
 struct numeric_limits<en_dtypes::floatn_internal::float8_e6m2fnu>
     : public en_dtypes::floatn_internal::numeric_limits_float8_e6m2fnu {};
+
+static_assert(
+    numeric_limits<en_dtypes::floatn_internal::float8_e6m2fnu>::round_error()
+            .rep() == 0xBC,
+    "float8_e6m2fnu round_error must be 0.5");
 
 // const
 template <>
@@ -1625,6 +1630,15 @@ struct ConvertImpl<From, /*To=*/float8_e6m2fnu, kSaturate, kTruncate,
       abs_narrow = Eigen::numext::bit_cast<float>(narrow_bits);
       return ConvertImpl<float, float8_e6m2fnu, kSaturate, kTruncate>::run(
           abs_narrow);
+    } else if constexpr (std::is_same_v<From, long double> &&
+                         sizeof(From) == sizeof(double) &&
+                         std::numeric_limits<From>::digits ==
+                             std::numeric_limits<double>::digits) {
+      // When long double is binary64, reuse the binary64 round-to-odd path
+      // instead of collapsing midpoint-side information in an ordinary cast
+      // to binary32. True-wide long double is handled in ConvertFrom above.
+      return ConvertImpl<double, float8_e6m2fnu, kSaturate, kTruncate>::run(
+          static_cast<double>(from));
     } else {
       const float float_v =
           ConvertImpl<From, float, kSaturate, kTruncate>::run(from);
