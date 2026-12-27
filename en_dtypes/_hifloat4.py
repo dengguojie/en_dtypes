@@ -121,6 +121,20 @@ def _column_count(shape):
   return count
 
 
+def _reject_unsupported_nan_encodings(values):
+  """Allows only the signed canonical quiet NaNs with canonical output."""
+  words = values.view(np.uint32)
+  is_nan = ((words & np.uint32(0x7F800000)) == np.uint32(0x7F800000))
+  is_nan &= (words & np.uint32(0x007FFFFF)) != np.uint32(0)
+  is_supported = (words & np.uint32(0x7FFFFFFF)) == np.uint32(0x7FC00000)
+  unsupported = is_nan & ~is_supported
+  if np.any(unsupported):
+    word = int(words[unsupported][0])
+    raise ValueError(
+        "unsupported NaN encoding 0x{:08X}; only signed canonical quiet "
+        "NaN 0x7FC00000 is exactly representable".format(word))
+
+
 def _to_bf16(value):
   """Rounds one scalar with the reference BF16 operation order."""
   value = np.float32(value)
@@ -246,6 +260,7 @@ def hifloat4_quantize(x, axis=-1):
     raise TypeError("x must contain real numeric values")
   values = np.asarray(source, dtype=np.float32)
   axis = _normalize_axis(axis, values.ndim)
+  _reject_unsupported_nan_encodings(values)
 
   moved = np.moveaxis(values, axis, 0)
   row_count = moved.shape[0]

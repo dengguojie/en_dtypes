@@ -819,6 +819,44 @@ def test_quantize_nonfinite_matches_reference(value):
     _assert_quantize_parity(values, 0)
 
 
+@pytest.mark.parametrize("word", [0x7FC00000, 0xFFC00000,
+                                  0x7F800000, 0xFF800000])
+def test_quantize_supported_nonfinite_raw_bits_match_official(word):
+  raw = np.zeros((64, 1), dtype=np.uint32)
+  raw[0, 0] = word
+  values = raw.view(np.float32)
+  original = raw.copy()
+  with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    _, _, output = _assert_quantize_parity(values, 0)
+  np.testing.assert_array_equal(
+      output.view(np.uint32), np.full((64, 1), 0x7FC00000, dtype=np.uint32))
+  np.testing.assert_array_equal(raw, original)
+
+
+@pytest.mark.parametrize(("word", "official_word"), [
+    (0x7FC00001, 0x7FC00001),
+    (0x7FA00000, 0x7FE00000),
+])
+def test_quantize_rejects_unrepresentable_nan_payload_without_mutation(
+    word, official_word):
+  raw = np.zeros((64, 1), dtype=np.uint32)
+  raw[0, 0] = word
+  values = raw.view(np.float32)
+  values.setflags(write=False)
+  original = raw.copy()
+  with warnings.catch_warnings():
+    warnings.simplefilter("error")
+    _, _, reference_output = reference_hifx4_axis0(values)
+  np.testing.assert_array_equal(
+      reference_output.view(np.uint32),
+      np.full((64, 1), official_word, dtype=np.uint32))
+  with pytest.raises(ValueError, match="0x{:08X}".format(word)):
+    hifloat4_quantize(values, axis=0)
+  np.testing.assert_array_equal(raw, original)
+  assert not values.flags.writeable
+
+
 def test_e6m2_reciprocal_lookup_and_bf16_division_all_finite_codes():
   compared = 0
   for code in range(255):
