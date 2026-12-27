@@ -361,18 +361,19 @@ exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
 identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
 contracts above.
 
-After the accepted multi-angle review fixes, local source validation under
-NumPy 1.26.4 completed with 413 passed, one skipped torch-dependent test, and
-only the two pre-existing complex32 warnings. The complete E6M2 test module
-also passed all 55 tests in a UBSan-instrumented build with no sanitizer
-diagnostics; a normal optimized build was restored afterward. The rebuilt
-sdist contains the HiFloat4 Python module and C++ header, every tracked test and
-the instrumented reference, and all license/notice files, with no probe files.
-Installation of that sdist into a fresh isolated NumPy 1.26.4 environment and
-execution of the tests extracted from the same archive also completed with 413
-passed, one skipped torch-dependent test, and the same two warnings. The
-imported extension was verified to come from that environment rather than the
-source or editable build.
+After the accepted review fixes, local source validation under NumPy 1.26.4
+completed with 427 passed, one skipped torch-dependent test, and only the two
+pre-existing complex32 warnings. The complete 59-test E6M2 module and ten
+focused high-storage-bit `nextafter` regressions also passed in a
+UBSan-instrumented build with no sanitizer diagnostics; a normal optimized
+build was restored afterward. The rebuilt sdist contains the HiFloat4 Python
+module and C++ headers, every tracked test and the instrumented reference, and
+all license/notice files, with no probe files. Installation of that sdist into
+a fresh isolated NumPy 1.26.4 environment and execution of the tests extracted
+from the same archive also completed with 427 passed, one skipped
+torch-dependent test, and the same two warnings. The imported extension was
+verified to come from that environment rather than the source or editable
+build.
 
 The review fixes cover arbitrary-high-bit Float4/Float6/HiFloat4 comparisons,
 opaque-scale `arange` rejection, checked E6M2 integer conversion, explicit
@@ -381,7 +382,21 @@ user documentation, exact NaN-scale output bits and error text, overlap-safe
 non-swapping scale copies, and sdist test/reference verification. The shared
 Float4/Float6 comparison correction is separately recorded as a pre-existing
 root bug exposed by HiFloat4's arbitrary-high-nibble view contract, not as a new
-numerical-algorithm or unrelated conversion-policy change.
+numerical-algorithm or unrelated conversion-policy change. Round 2 additionally
+makes `nextafter` return the exact target representation for numerically equal
+inputs with different unused high bits and step from the canonical significant
+representation. Direct C++ and NumPy E6M2 integer casts now share one exact
+bit-based checked helper, with direct-C++ compile-time assertions, and the
+integer regression matrix covers every destination character `bBhHiIlLqQ`.
+
+The round-2 performance review measured `(64,1024)` quantization/dequantization
+at 0.238299/0.0555576 seconds on the local AArch64 host. Its all-group
+vectorization prototype showed 112.1x/37.9x speedups, but also 4.69x/6.79x peak
+memory growth and a 22% single-group dequantization regression. The prototype
+was not adopted: future optimization requires bounded group/column blocks, a
+small-group fallback, exact finite/nonfinite/raw/axis/empty parity, and fresh
+memory/timing measurements. These are host NumPy measurements, not NPU/device
+results, and the specification has no throughput requirement.
 
 The final non-finite contract accepts +Inf/-Inf and post-float32 raw canonical
 quiet NaNs `0x7FC00000`/`0xFFC00000`; affected groups and public NaN-scale

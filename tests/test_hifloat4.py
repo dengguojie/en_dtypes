@@ -147,6 +147,62 @@ def test_arbitrary_high_storage_bits_scalar_comparisons(dtype, bits):
     assert op(right, left) == expected
 
 
+@pytest.mark.parametrize("dtype,bits", [
+    (HIFLOAT4, 4),
+    (en.float4_e2m1, 4),
+    (en.float4_e1m2, 4),
+    (en.float6_e2m3, 6),
+    (en.float6_e3m2, 6),
+])
+def test_arbitrary_high_storage_bits_nextafter_equal_returns_target(dtype, bits):
+  high_bit = 1 << bits
+  sign = 1 << (bits - 1)
+  for low in (0x01, sign | 0x01):
+    high = low | high_bit
+    for from_code, to_code in ((low, high), (high, low)):
+      from_raw = np.array([from_code], dtype=np.uint8)
+      to_raw = np.array([to_code], dtype=np.uint8)
+      from_value = from_raw.view(dtype)
+      to_value = to_raw.view(dtype)
+      assert float(from_value[0]) == float(to_value[0])
+
+      actual = np.nextafter(from_value, to_value)
+
+      np.testing.assert_array_equal(actual.view(np.uint8), [to_code])
+      np.testing.assert_array_equal(from_raw, [from_code])
+      np.testing.assert_array_equal(to_raw, [to_code])
+
+
+@pytest.mark.parametrize("dtype,bits,mantissa_bits", [
+    (HIFLOAT4, 4, 2),
+    (en.float4_e2m1, 4, 1),
+    (en.float4_e1m2, 4, 2),
+    (en.float6_e2m3, 6, 3),
+    (en.float6_e3m2, 6, 2),
+])
+def test_arbitrary_high_storage_bits_nextafter_steps_canonically(
+    dtype, bits, mantissa_bits):
+  high_bit = 1 << bits
+  sign = 1 << (bits - 1)
+  boundary = (1 << mantissa_bits) - 1
+  for from_abs, to_abs, expected_abs in (
+      (boundary, boundary + 1, boundary + 1),
+      (boundary + 1, boundary, boundary),
+  ):
+    for sign_bit in (0, sign):
+      from_code = sign_bit | from_abs | high_bit
+      to_code = sign_bit | to_abs
+      from_raw = np.array([from_code], dtype=np.uint8)
+      to_raw = np.array([to_code], dtype=np.uint8)
+
+      actual = np.nextafter(from_raw.view(dtype), to_raw.view(dtype))
+
+      np.testing.assert_array_equal(
+          actual.view(np.uint8), [sign_bit | expected_abs])
+      np.testing.assert_array_equal(from_raw, [from_code])
+      np.testing.assert_array_equal(to_raw, [to_code])
+
+
 def test_hifloat4_numeric_behavior_matches_float4():
   codes = np.arange(16, dtype=np.uint8)
   hifloat = codes.view(HIFLOAT4)

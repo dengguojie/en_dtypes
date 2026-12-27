@@ -84,8 +84,12 @@ class floatn_base {
 
   constexpr uint8_t rep() const { return rep_; }
 
-  template <typename T,
-            typename EnableIf = std::enable_if<std::is_arithmetic_v<T>>>
+  template <
+      typename T,
+      typename EnableIf = std::enable_if<std::is_arithmetic_v<T>>,
+      std::enable_if_t<!(std::is_same_v<Derived, float8_e6m2fnu> &&
+                         std::is_integral_v<T> && !std::is_same_v<T, bool>),
+                       int> = 0>
   explicit EIGEN_DEVICE_FUNC operator T() const {
     return static_cast<T>(static_cast<float>(derived()));
   }
@@ -364,6 +368,9 @@ class float8_e8m0 : public floatn_base<8, float8_e8m0> {
   }
 };
 
+template <typename To>
+constexpr EIGEN_DEVICE_FUNC To CastE6M2ToInteger(float8_e6m2fnu from);
+
 class float8_e6m2fnu : public floatn_base<8, float8_e6m2fnu> {
   // Exponent: 6, Mantissa: 2, bias: 48.
   // Finite unsigned values use 0x00..0xFE; 0xFF is NaN. There is no zero.
@@ -376,6 +383,13 @@ class float8_e6m2fnu : public floatn_base<8, float8_e6m2fnu> {
   template <typename T, RequiresIsDerivedFromFloatNBase<8, T> = 0>
   explicit EIGEN_DEVICE_FUNC float8_e6m2fnu(T f)
       : float8_e6m2fnu(ConvertFrom(f)) {}
+  template <typename T,
+            std::enable_if_t<std::is_integral_v<T> &&
+                                 !std::is_same_v<T, bool>,
+                             int> = 0>
+  explicit constexpr EIGEN_DEVICE_FUNC operator T() const {
+    return CastE6M2ToInteger<T>(*this);
+  }
   explicit EIGEN_DEVICE_FUNC operator bool() const {
     // Every encoding is nonzero, including the NaN encoding.
     return true;
@@ -398,6 +412,47 @@ class float8_e6m2fnu : public floatn_base<8, float8_e6m2fnu> {
     return float8_e6m2fnu{float{Base::derived()} - float{other}};
   }
 };
+
+template <typename To>
+constexpr EIGEN_DEVICE_FUNC To CastE6M2ToInteger(float8_e6m2fnu from) {
+  static_assert(std::is_integral_v<To> && !std::is_same_v<To, bool>,
+                "E6M2 checked casts require a non-bool integer destination");
+  const uint8_t rep = from.rep();
+  if (rep == 0xFF) {
+    return To{0};
+  }
+
+  // Every finite value is (4 + mantissa) * 2**(exponent_field - 50).
+  // Compute its truncation with bounded integer shifts, without a
+  // floating-to-integral cast.
+  const uint32_t exponent = rep >> 2;
+  const uint32_t significand = 4 + (rep & 3);
+  uint32_t truncated = 0;
+  if (exponent >= 48 && exponent < 50) {
+    truncated = significand >> (50 - exponent);
+  } else if (exponent >= 50) {
+    truncated = significand << (exponent - 50);
+  }
+
+  if (static_cast<uint64_t>(truncated) >
+      static_cast<uint64_t>(std::numeric_limits<To>::max())) {
+    return To{0};
+  }
+  return static_cast<To>(truncated);
+}
+
+static_assert(
+    static_cast<int>(float8_e6m2fnu::FromRep(0xFF)) == 0,
+    "direct E6M2 NaN-to-integer conversion must produce zero");
+static_assert(
+    static_cast<int8_t>(float8_e6m2fnu::FromRep(0xFE)) == 0,
+    "direct E6M2 small-destination overflow must produce zero");
+static_assert(
+    static_cast<int>(float8_e6m2fnu::FromRep(0xC3)) == 1,
+    "direct E6M2 integer conversion must truncate toward zero");
+static_assert(
+    static_cast<uint16_t>(float8_e6m2fnu::FromRep(0xFE)) == 49152,
+    "direct E6M2 maximum-finite conversion must be exact");
 
 constexpr double ConstexprAbs(double x) { return x < 0.0 ? -x : x; }
 

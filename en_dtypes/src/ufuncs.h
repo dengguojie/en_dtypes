@@ -730,7 +730,7 @@ struct NextAfter {
     if (Eigen::numext::isnan(from) || Eigen::numext::isnan(to)) {
       return std::numeric_limits<T>::quiet_NaN();
     }
-    if (from_rep == to_rep) {
+    if (from_rep == to_rep || from == to) {
       return to;
     }
     auto [from_sign, from_abs] = SignAndMagnitude(from);
@@ -748,7 +748,8 @@ struct NextAfter {
         (from_abs > to_abs || from_sign != to_sign)
             ? static_cast<BitsType<T>>(-1)
             : static_cast<BitsType<T>>(1);
-    BitsType<T> out_int = from_rep + magnitude_adjustment;
+    BitsType<T> out_int =
+        static_cast<BitsType<T>>(from_sign | from_abs) + magnitude_adjustment;
     T out = Eigen::numext::bit_cast<T>(out_int);
     // Some non-IEEE compatible formats may have a representation for NaN
     // instead of -0, ensure we return a zero in such cases.

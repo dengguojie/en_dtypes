@@ -197,15 +197,9 @@ def test_e6m2_all_encodings_are_truthy():
   np.testing.assert_array_equal(np.flatnonzero(values), np.arange(256))
 
 
-@pytest.mark.parametrize("destination_dtype", [
-    np.int8,
-    np.uint8,
-    np.int16,
-    np.uint16,
-    np.int64,
-    np.uint64,
-])
-def test_e6m2_every_code_integer_array_cast_is_checked(destination_dtype):
+@pytest.mark.parametrize("destination_char", list("bBhHiIlLqQ"))
+def test_e6m2_every_code_integer_array_cast_is_checked(destination_char):
+  destination_dtype = np.dtype(destination_char)
   limits = np.iinfo(destination_dtype)
   expected = []
   for value in EXPECTED_FLOAT64:
