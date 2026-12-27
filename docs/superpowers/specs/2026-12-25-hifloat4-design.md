@@ -4,7 +4,7 @@ Date: 2026-12-25
 Updated: 2026-12-27
 Branch: `feature/hifloat4`
 Implementation baseline: `20f4235`
-Status: Approved by user on 2026-12-27; implementation plan pending review
+Status: Approved by user on 2026-12-27; implementation and local source/sdist validation complete; dual-architecture dry run and final whole-branch review pending
 
 ## Intent
 
@@ -352,3 +352,31 @@ hifloat4_scale -> en_dtypes.hifloat4_scale -> ACL 43 / DT_HIFLOAT4_SCALE
 ```
 
 That later phase will also handle Torch carrier limitations, ACL overrides, operator-specific scale reorder, and real CANN end-to-end cases. None of those changes is included here.
+
+## Delivered implementation and local validation evidence
+
+Tasks 1-4 are implemented through commit `7afe218`. The public additions are
+exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
+`hifloat4_quantize`, and `hifloat4_dequantize`; their behavior follows the
+identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
+contracts above.
+
+Local source validation under NumPy 1.26.4 completed with 382 passed, one
+skipped torch-dependent test, and only the two pre-existing complex32 warnings.
+The sdist contains the HiFloat4 Python module and C++ header, every tracked test
+and the instrumented reference, and all license/notice files. Installation of
+that sdist into a fresh isolated NumPy 1.26.4 environment also completed with
+382 passed, one skipped torch-dependent test, and the same two warnings. The
+imported extension was verified to come from that environment rather than the
+source or editable build.
+
+The final non-finite contract accepts +Inf/-Inf and post-float32 raw canonical
+quiet NaNs `0x7FC00000`/`0xFFC00000`; affected groups and public NaN-scale
+dequantization emit `0x7FC00000`. Every other post-float32 NaN encoding is
+rejected with `ValueError` before quantization without input mutation because
+official noncanonical payloads cannot fit the raw E6M2-scale/S1P2-element
+model.
+
+The dual-architecture release dry run and final whole-branch review remain
+pending. No TTK/GE/ACL integration, ACL 42/43 mapping, HiFloat4 hardware
+execution, or physically 4.5-bit typed host storage is claimed.
