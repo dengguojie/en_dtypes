@@ -18,6 +18,10 @@ import numpy as np
 import pytest
 
 import en_dtypes as en
+from en_dtypes._hifloat4 import _hifloat4_scale_from_le_bytes
+from en_dtypes._hifloat4 import _hifloat4_scale_to_le_bytes
+from en_dtypes._hifloat4 import _pack_hifloat4_elements
+from en_dtypes._hifloat4 import _unpack_hifloat4_elements
 
 
 HIFLOAT4 = en.hifloat4
@@ -254,3 +258,234 @@ def test_hifloat4_finfo_reuses_e1m2_values():
     assert float(value) == float(expected), name
     assert _hifloat4_code(value) == int(
         np.asarray(expected).view(np.uint8)) & 0x0F, name
+
+
+def _assert_element_layout(source, expected_packed):
+  original = source.copy()
+  element = source.view(HIFLOAT4)
+  packed = _pack_hifloat4_elements(element)
+  assert packed.dtype == np.dtype(np.uint8)
+  assert packed.shape == element.shape[:-1] + ((element.shape[-1] + 1) // 2,)
+  np.testing.assert_array_equal(packed, expected_packed)
+
+  unpacked = _unpack_hifloat4_elements(packed, element.shape[-1])
+  assert unpacked.dtype == np.dtype(HIFLOAT4)
+  assert unpacked.shape == element.shape
+  np.testing.assert_array_equal(unpacked.view(np.uint8), original & 0x0F)
+  np.testing.assert_array_equal(_pack_hifloat4_elements(unpacked), packed)
+  np.testing.assert_array_equal(source, original)
+
+
+def test_hifloat4_raw_element_golden_and_odd_tail():
+  raw = np.array([0xA1, 0xB2, 0xC3], dtype=np.uint8)
+  packed = _pack_hifloat4_elements(raw.view(HIFLOAT4))
+  np.testing.assert_array_equal(packed, [0x21, 0x03])
+
+  unpacked = _unpack_hifloat4_elements(packed, 3)
+  assert unpacked.dtype == np.dtype(HIFLOAT4)
+  np.testing.assert_array_equal(unpacked.view(np.uint8), [1, 2, 3])
+  np.testing.assert_array_equal(raw, [0xA1, 0xB2, 0xC3])
+  np.testing.assert_array_equal(packed, [0x21, 0x03])
+
+  arbitrary_tail = np.array([0x21, 0xF3], dtype=np.uint8)
+  unpacked = _unpack_hifloat4_elements(arbitrary_tail, 3)
+  np.testing.assert_array_equal(unpacked.view(np.uint8), [1, 2, 3])
+  np.testing.assert_array_equal(arbitrary_tail, [0x21, 0xF3])
+
+
+def test_hifloat4_raw_element_all_codes_in_both_nibbles():
+  codes = np.arange(16, dtype=np.uint8)
+  raw = np.empty(32, dtype=np.uint8)
+  raw[0::2] = codes | 0xA0
+  raw[1::2] = codes | 0x50
+  _assert_element_layout(raw, codes * 17)
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_hifloat4_raw_element_logical_order_and_negative_strides(order):
+  logical = np.array([[0xA1, 0xB2, 0xC3], [0xD4, 0xE5, 0xF6]],
+                     dtype=np.uint8)
+  source = np.array(logical, copy=True, order=order)
+  _assert_element_layout(source, [[0x21, 0x03], [0x54, 0x06]])
+  _assert_element_layout(source[::-1, ::-1],
+                         [[0x56, 0x04], [0x23, 0x01]])
+
+
+@pytest.mark.parametrize("shape", [(0,), (2, 0), (0, 3), (2, 0, 5)])
+def test_hifloat4_raw_element_empty_axes(shape):
+  source = np.zeros(shape, dtype=np.uint8)
+  packed = _pack_hifloat4_elements(source.view(HIFLOAT4))
+  assert packed.shape == shape[:-1] + ((shape[-1] + 1) // 2,)
+  assert packed.dtype == np.dtype(np.uint8)
+  unpacked = _unpack_hifloat4_elements(packed, shape[-1])
+  assert unpacked.shape == shape
+  assert unpacked.dtype == np.dtype(HIFLOAT4)
+
+
+@pytest.mark.parametrize("dtype", [np.uint8, np.float32, en.float4_e1m2])
+def test_pack_hifloat4_elements_rejects_wrong_dtype(dtype):
+  with pytest.raises(TypeError):
+    _pack_hifloat4_elements(np.zeros(3, dtype=dtype))
+
+
+def test_pack_hifloat4_elements_rejects_zero_dimensional_input():
+  with pytest.raises(ValueError):
+    _pack_hifloat4_elements(np.zeros((), dtype=HIFLOAT4))
+
+
+@pytest.mark.parametrize("dtype", [np.uint16, np.float32, HIFLOAT4])
+def test_unpack_hifloat4_elements_rejects_wrong_dtype(dtype):
+  with pytest.raises(TypeError):
+    _unpack_hifloat4_elements(np.zeros(2, dtype=dtype), 3)
+
+
+@pytest.mark.parametrize("last_axis_size", [-1, 0, 1, 2, 5])
+def test_unpack_hifloat4_elements_rejects_inconsistent_length(last_axis_size):
+  with pytest.raises(ValueError):
+    _unpack_hifloat4_elements(np.zeros(2, dtype=np.uint8), last_axis_size)
+
+
+@pytest.mark.parametrize("last_axis_size", [1.0, "3", None])
+def test_unpack_hifloat4_elements_rejects_noninteger_length(last_axis_size):
+  with pytest.raises(TypeError):
+    _unpack_hifloat4_elements(np.zeros(2, dtype=np.uint8), last_axis_size)
+
+
+def test_unpack_hifloat4_elements_rejects_zero_dimensional_input():
+  with pytest.raises(ValueError):
+    _unpack_hifloat4_elements(np.array(0, dtype=np.uint8), 0)
+
+
+def _scale_from_word(word):
+  return np.array(word, dtype=np.uint32).view(HIFLOAT4_SCALE)
+
+
+def test_hifloat4_scale_little_endian_golden_zero_dimensional():
+  scale = _scale_from_word(0x123456FF)
+  packed = _hifloat4_scale_to_le_bytes(scale)
+  assert packed.dtype == np.dtype(np.uint8)
+  assert packed.shape == (4,)
+  np.testing.assert_array_equal(packed, [0xFF, 0x56, 0x34, 0x12])
+
+  restored = _hifloat4_scale_from_le_bytes(packed, ())
+  assert restored.dtype == np.dtype(HIFLOAT4_SCALE)
+  assert restored.shape == ()
+  np.testing.assert_array_equal(restored.view(np.uint32),
+                                np.array(0x123456FF, dtype=np.uint32))
+  np.testing.assert_array_equal(scale.view(np.uint32),
+                                np.array(0x123456FF, dtype=np.uint32))
+  np.testing.assert_array_equal(packed, [0xFF, 0x56, 0x34, 0x12])
+
+
+@pytest.mark.parametrize("bit", range(32))
+def test_hifloat4_scale_little_endian_every_one_hot_bit(bit):
+  word = 1 << bit
+  packed = _hifloat4_scale_to_le_bytes(_scale_from_word(word))
+  expected = np.zeros(4, dtype=np.uint8)
+  expected[bit // 8] = 1 << (bit % 8)
+  np.testing.assert_array_equal(packed, expected)
+  restored = _hifloat4_scale_from_le_bytes(packed, ())
+  np.testing.assert_array_equal(restored.view(np.uint32),
+                                np.array(word, dtype=np.uint32))
+
+
+@pytest.mark.parametrize(("word", "expected"), [
+    (0x00000000, [0x00, 0x00, 0x00, 0x00]),
+    (0x00000001, [0x01, 0x00, 0x00, 0x00]),
+    (0x00000040, [0x40, 0x00, 0x00, 0x00]),
+    (0x0000007F, [0x7F, 0x00, 0x00, 0x00]),
+    (0x00000080, [0x80, 0x00, 0x00, 0x00]),
+    (0x000000FE, [0xFE, 0x00, 0x00, 0x00]),
+    (0x000000FF, [0xFF, 0x00, 0x00, 0x00]),
+    (0xFFFFFFFF, [0xFF, 0xFF, 0xFF, 0xFF]),
+])
+def test_hifloat4_scale_opaque_words_round_trip(word, expected):
+  scale = _scale_from_word(word)
+  packed = _hifloat4_scale_to_le_bytes(scale)
+  np.testing.assert_array_equal(packed, expected)
+  restored = _hifloat4_scale_from_le_bytes(packed, ())
+  np.testing.assert_array_equal(restored.view(np.uint32),
+                                np.array(word, dtype=np.uint32))
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_hifloat4_scale_multidimensional_strided_exact_round_trip(order):
+  rng = np.random.RandomState(20261227)
+  words = rng.randint(0, 2**32, size=(3, 5), dtype=np.uint32)
+  scale = np.array(words, copy=True, order=order).view(HIFLOAT4_SCALE)
+  shifts = np.array([0, 8, 16, 24], dtype=np.uint32)
+  for value in (scale, scale[::-1, ::-1], scale[:, ::2]):
+    original = value.view(np.uint32).copy()
+    packed = _hifloat4_scale_to_le_bytes(value)
+    assert packed.shape == value.shape + (4,)
+    expected = ((original[..., None] >> shifts) & np.uint32(0xFF)).astype(
+        np.uint8)
+    np.testing.assert_array_equal(packed, expected)
+
+    restored = _hifloat4_scale_from_le_bytes(packed, value.shape)
+    assert restored.dtype == np.dtype(HIFLOAT4_SCALE)
+    np.testing.assert_array_equal(restored.view(np.uint32), original)
+    from_strided = _hifloat4_scale_from_le_bytes(packed[::-1], value.shape)
+    np.testing.assert_array_equal(from_strided.view(np.uint32), original[::-1])
+    np.testing.assert_array_equal(value.view(np.uint32), original)
+    np.testing.assert_array_equal(packed, expected)
+
+
+@pytest.mark.parametrize("shape", [(0,), (2, 0), (0, 3)])
+def test_hifloat4_scale_empty_shapes_round_trip(shape):
+  scale = np.zeros(shape, dtype=np.uint32).view(HIFLOAT4_SCALE)
+  packed = _hifloat4_scale_to_le_bytes(scale)
+  assert packed.shape == shape + (4,)
+  restored = _hifloat4_scale_from_le_bytes(packed, shape)
+  assert restored.shape == shape
+  assert restored.dtype == np.dtype(HIFLOAT4_SCALE)
+
+
+@pytest.mark.parametrize("dtype", [np.uint32, np.uint8, HIFLOAT4])
+def test_hifloat4_scale_to_le_bytes_rejects_wrong_dtype(dtype):
+  with pytest.raises(TypeError):
+    _hifloat4_scale_to_le_bytes(np.zeros(2, dtype=dtype))
+
+
+@pytest.mark.parametrize("dtype", [np.uint16, np.uint32, HIFLOAT4_SCALE])
+def test_hifloat4_scale_from_le_bytes_rejects_wrong_dtype(dtype):
+  with pytest.raises(TypeError):
+    _hifloat4_scale_from_le_bytes(np.zeros((2, 4), dtype=dtype), (2,))
+
+
+@pytest.mark.parametrize("last_axis_size", [0, 3, 5])
+def test_hifloat4_scale_from_le_bytes_rejects_wrong_raw_length(last_axis_size):
+  packed = np.zeros((2, last_axis_size), dtype=np.uint8)
+  with pytest.raises(ValueError):
+    _hifloat4_scale_from_le_bytes(packed, (2,))
+
+
+def test_hifloat4_scale_from_le_bytes_rejects_zero_dimensional_input():
+  with pytest.raises(ValueError):
+    _hifloat4_scale_from_le_bytes(np.array(0, dtype=np.uint8), ())
+
+
+@pytest.mark.parametrize("shape", [(3, 2), (2, 4), (2, 3, 1), (2, -3)])
+def test_hifloat4_scale_from_le_bytes_rejects_inconsistent_shape(shape):
+  packed = np.zeros((2, 3, 4), dtype=np.uint8)
+  with pytest.raises(ValueError):
+    _hifloat4_scale_from_le_bytes(packed, shape)
+
+
+@pytest.mark.parametrize("shape", [(2.0, 3), (2, "3"), None])
+def test_hifloat4_scale_from_le_bytes_rejects_noninteger_shape(shape):
+  packed = np.zeros((2, 3, 4), dtype=np.uint8)
+  with pytest.raises(TypeError):
+    _hifloat4_scale_from_le_bytes(packed, shape)
+
+
+def test_hifloat4_raw_codecs_are_not_public_exports():
+  names = (
+      "_pack_hifloat4_elements",
+      "_unpack_hifloat4_elements",
+      "_hifloat4_scale_to_le_bytes",
+      "_hifloat4_scale_from_le_bytes",
+  )
+  for name in names:
+    assert name not in en.__all__
+    assert not hasattr(en, name)
