@@ -753,6 +753,128 @@ bool RegisterFloatCasts() {
   return true;
 }
 
+// Legacy user-loop ordering follows safe-cast relations, not registration
+// order, and scalar matching may narrow before the loop sees its input. Pin
+// exact input descriptors for the supported mixed signatures so truth is
+// evaluated without that narrowing. This also avoids the explicit dtype=bool
+// resolver stopping at the first incompatible user loop. Every other call,
+// including an explicitly specified input signature, delegates unchanged.
+inline bool IsExactMixedLogicalBuiltin(int type_num) {
+  switch (type_num) {
+    case NPY_BOOL:
+    case NPY_BYTE:
+    case NPY_UBYTE:
+    case NPY_SHORT:
+    case NPY_USHORT:
+    case NPY_INT:
+    case NPY_UINT:
+    case NPY_LONG:
+    case NPY_ULONG:
+    case NPY_LONGLONG:
+    case NPY_ULONGLONG:
+    case NPY_HALF:
+    case NPY_FLOAT:
+    case NPY_DOUBLE:
+    case NPY_LONGDOUBLE:
+    case NPY_CFLOAT:
+    case NPY_CDOUBLE:
+    case NPY_CLONGDOUBLE:
+      return true;
+    default:
+      return false;
+  }
+}
+
+inline bool HasExactMixedLogicalLoop(PyArrayObject** operands) {
+  if (operands[0] == nullptr || operands[1] == nullptr) {
+    return false;
+  }
+  const int left = PyArray_DESCR(operands[0])->type_num;
+  const int right = PyArray_DESCR(operands[1])->type_num;
+  const bool left_custom =
+      left == EnFloatType<float8_e6m2fnu>::Dtype() ||
+      left == EnFloatType<float8_e8m0>::Dtype();
+  const bool right_custom =
+      right == EnFloatType<float8_e6m2fnu>::Dtype() ||
+      right == EnFloatType<float8_e8m0>::Dtype();
+  return (left_custom && (left == right || IsExactMixedLogicalBuiltin(right))) ||
+         (right_custom &&
+          (left == right || IsExactMixedLogicalBuiltin(left)));
+}
+
+inline bool CanUseExactMixedLogicalLoop(PyObject* type_tup) {
+  if (type_tup == nullptr) {
+    return true;
+  }
+  if (!PyTuple_CheckExact(type_tup) || PyTuple_GET_SIZE(type_tup) != 3) {
+    return false;
+  }
+  PyObject* output = PyTuple_GET_ITEM(type_tup, 2);
+  return PyTuple_GET_ITEM(type_tup, 0) == Py_None &&
+         PyTuple_GET_ITEM(type_tup, 1) == Py_None &&
+         PyArray_DescrCheck(output) &&
+         reinterpret_cast<PyArray_Descr*>(output)->type_num == NPY_BOOL;
+}
+
+inline int ResolveExactMixedLogicalLoop(
+    PyUFuncObject* ufunc, NPY_CASTING casting, PyArrayObject** operands,
+    PyObject* type_tup, PyArray_Descr** out_dtypes,
+    PyUFunc_TypeResolutionFunc* original) {
+  if (original == nullptr) {
+    PyErr_SetString(PyExc_RuntimeError,
+                    "missing original logical ufunc type resolver");
+    return -1;
+  }
+  if (HasExactMixedLogicalLoop(operands) &&
+      CanUseExactMixedLogicalLoop(type_tup)) {
+    Safe_PyObjectPtr bool_dtype = make_safe(
+        reinterpret_cast<PyObject*>(PyArray_DescrFromType(NPY_BOOL)));
+    if (!bool_dtype) {
+      return -1;
+    }
+    Safe_PyObjectPtr exact_type_tup = make_safe(PyTuple_Pack(
+        3, reinterpret_cast<PyObject*>(PyArray_DESCR(operands[0])),
+        reinterpret_cast<PyObject*>(PyArray_DESCR(operands[1])),
+        bool_dtype.get()));
+    if (!exact_type_tup) {
+      return -1;
+    }
+    return original(ufunc, casting, operands, exact_type_tup.get(), out_dtypes);
+  }
+  return original(ufunc, casting, operands, type_tup, out_dtypes);
+}
+
+template <template <typename> class Functor>
+struct ExactMixedLogicalTypeResolver {
+  static PyUFunc_TypeResolutionFunc* original;
+
+  static int Resolve(PyUFuncObject* ufunc, NPY_CASTING casting,
+                     PyArrayObject** operands, PyObject* type_tup,
+                     PyArray_Descr** out_dtypes) {
+    return ResolveExactMixedLogicalLoop(ufunc, casting, operands, type_tup,
+                                        out_dtypes, original);
+  }
+};
+
+template <template <typename> class Functor>
+PyUFunc_TypeResolutionFunc* ExactMixedLogicalTypeResolver<Functor>::original =
+    nullptr;
+
+template <template <typename> class Functor>
+bool RegisterExactMixedLogicalTypeResolver(PyObject* numpy, const char* name) {
+  using Resolver = ExactMixedLogicalTypeResolver<Functor>;
+  Safe_PyObjectPtr ufunc_obj = make_safe(PyObject_GetAttrString(numpy, name));
+  if (!ufunc_obj) {
+    return false;
+  }
+  PyUFuncObject* ufunc = reinterpret_cast<PyUFuncObject*>(ufunc_obj.get());
+  if (ufunc->type_resolver != &Resolver::Resolve) {
+    Resolver::original = ufunc->type_resolver;
+    ufunc->type_resolver = &Resolver::Resolve;
+  }
+  return true;
+}
+
 template <typename T, typename OtherT, template <typename> class Functor>
 bool RegisterMixedLogicalUFunc(PyObject* numpy, const char* name) {
   return RegisterUFunc<BinaryUFunc2<T, OtherT, bool, Functor<T>>, T>(numpy,
@@ -773,24 +895,31 @@ bool RegisterMixedLogicalUFuncsForType(PyObject* numpy) {
 
 template <typename T>
 bool RegisterMixedLogicalUFuncs(PyObject* numpy) {
-  return RegisterMixedLogicalUFuncsForType<T, bool>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, signed char>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, unsigned char>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, short>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, unsigned short>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, int>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, unsigned int>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, long>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, unsigned long>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, long long>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, unsigned long long>(numpy) &&  // NOLINT
-         RegisterMixedLogicalUFuncsForType<T, Eigen::half>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, float>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, double>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, long double>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, std::complex<float>>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, std::complex<double>>(numpy) &&
-         RegisterMixedLogicalUFuncsForType<T, std::complex<long double>>(numpy);
+  bool ok = RegisterMixedLogicalUFuncsForType<T, bool>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, signed char>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, unsigned char>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, short>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, unsigned short>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, int>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, unsigned int>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, long>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, unsigned long>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, long long>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, unsigned long long>(numpy) &&  // NOLINT
+            RegisterMixedLogicalUFuncsForType<T, Eigen::half>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, float>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, double>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, long double>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, std::complex<float>>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, std::complex<double>>(numpy) &&
+            RegisterMixedLogicalUFuncsForType<T, std::complex<long double>>(numpy);
+  return ok &&
+         RegisterExactMixedLogicalTypeResolver<ufuncs::LogicalAnd>(
+             numpy, "logical_and") &&
+         RegisterExactMixedLogicalTypeResolver<ufuncs::LogicalOr>(
+             numpy, "logical_or") &&
+         RegisterExactMixedLogicalTypeResolver<ufuncs::LogicalXor>(
+             numpy, "logical_xor");
 }
 
 template <typename T>

@@ -361,19 +361,33 @@ exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
 identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
 contracts above.
 
-After the accepted review fixes through round 3, local source validation under
-NumPy 1.26.4 completed with 445 passed, one skipped torch-dependent test, and
-only the two pre-existing complex32 warnings. The complete 73-test E6M2 module,
-68-test published-dtype module, and 194-test HiFloat4 module (335 tests total)
+After the accepted review fixes through round 4, local source validation under
+NumPy 1.26.4 completed with 475 passed, one skipped torch-dependent test, and
+only the two pre-existing complex32 warnings. The complete 88-test E6M2 module,
+83-test published-dtype module, and 194-test HiFloat4 module (365 tests total)
 also passed in a UBSan-instrumented build with no sanitizer diagnostics; a
-normal optimized build was restored afterward. The rebuilt sdist contains the
-HiFloat4 Python module and C++ headers, every tracked test and the instrumented
-reference, and all license/notice files, with no probe files. Installation of
-that sdist into a fresh isolated NumPy 1.26.4 environment and execution of the
-tests extracted from the same archive also completed with 445 passed, one
-skipped torch-dependent test, and the same two warnings. The imported extension
-was verified to come from that environment rather than the source or editable
-build.
+normal optimized build was restored afterward. The rebuilt 259-member sdist
+contains the HiFloat4 Python module and C++ headers, every tracked test and the
+instrumented reference, and all license/notice files, with no probe or TODO
+files. All 16 required source/test/reference/README/license/notice members were
+byte-identical to the worktree. Installation of that sdist into a fresh isolated
+NumPy 1.26.4 environment and execution of the tests extracted from the same
+archive completed with 475 passed, one skipped torch-dependent test, and the
+same two warnings. The imported extension was verified to come from that
+environment rather than the source or editable build.
+
+An isolated Python 3.11/NumPy 2.4.6 environment also built the branch and the
+exact sdist. The 38-test mixed-logical selection and the complete E6M2 plus
+published-dtype modules passed there (38 and 171 tests respectively), including
+both 288-call explicit-`dtype=bool` matrices. The checked-in numerical reference
+now pins its zero offset and BF16 scaling multiplier to float64, preserving the
+pinned NumPy 1.26 scalar arithmetic under NumPy 2 NEP 50. This changes only test
+compatibility, not product quantization or official numerical semantics. After
+that correction, the complete NumPy 2.4.6 source suite and a fresh isolated
+installed-archive suite each completed with 475 passed, one skipped
+torch-dependent test, and the same two complex32 warnings. A fresh NumPy 1.26.4
+installation of the same rebuilt archive also passed all 475 tests with the same
+skip and warnings.
 
 The review fixes cover arbitrary-high-bit Float4/Float6/HiFloat4 comparisons,
 opaque-scale `arange` rejection, checked E6M2 integer conversion, explicit
@@ -402,6 +416,20 @@ dtype-local hook for the checked ndarray policy. README recommends materializing
 E6M2 and then casting, and exhaustive regressions cover that portable path for
 all 256 codes and every destination character without pinning unstable direct
 constructor wraps.
+
+Round 4 retains every exact mixed logical loop and the original same-T loop
+registrations and order. A scoped legacy type-resolver chain for the three
+logical ufuncs activates only for E6M2/E8M0 paired with the same custom dtype or
+one of the exact registered built-in numeric types, and only for an ordinary
+call or output-only Boolean type tuple. It invokes the saved original resolver
+with the original input descriptors and Boolean output pinned exactly. Thus
+value-based scalar resolution cannot select a narrower real/complex loop, and
+explicit `dtype=bool` cannot stop at an incompatible user loop. Other dtypes,
+unsupported operands, and explicitly specified input signatures delegate to the
+saved resolver unchanged. Registration introspection confirmed
+37 unique signatures per operation and target dtype, including exactly one T,T
+loop; no same-T replacement was needed. Widest-first registration alone was
+tested and did not fix the legacy scalar behavior, so it was not adopted.
 
 The round-2 performance review measured `(64,1024)` quantization/dequantization
 at 0.238299/0.0555576 seconds on the local AArch64 host. Its all-group

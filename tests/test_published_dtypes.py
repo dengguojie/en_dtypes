@@ -184,15 +184,36 @@ def test_logical_ufuncs_match_float64(dtype, bits):
     )
 
 
-E8M0_MIXED_LOGICAL_TYPES = (
-    np.bool_, np.int8, np.uint8, np.int16, np.uint16, np.int32, np.uint32,
-    np.int64, np.uint64, np.float16, np.float32, np.float64, np.longdouble,
-    np.complex64, np.complex128, np.clongdouble,
-)
+E8M0_MIXED_LOGICAL_CHARS = "?bBhHiIlLqQefdgFDG"
+E8M0_LOGICAL_OPERATIONS = (np.logical_and, np.logical_or, np.logical_xor)
+
+
+def _e8m0_logical_operand(raw_value, source_char, form):
+  if form == "scalar":
+    return np.asarray(raw_value, dtype=source_char)[()]
+  if form == "zero_dim":
+    return np.asarray(raw_value, dtype=source_char)
+  return np.asarray([raw_value], dtype=source_char)
+
+
+def _check_e8m0_mixed_logical(custom, other, op, order, message, **kwargs):
+  custom_truth = np.ones(np.asarray(custom).shape, dtype=bool)
+  other_truth = np.asarray(other).astype(bool)
+  expected = op(custom_truth, other_truth)
+  left, right = ((custom, other) if order == "custom-left" else
+                 (other, custom))
+  actual = op(left, right, **kwargs)
+  detail = f"{message}: {op.__name__} {order}"
+  assert np.asarray(actual).dtype == np.dtype(bool), detail
+  assert np.asarray(actual).shape == np.asarray(expected).shape, detail
+  np.testing.assert_array_equal(actual, expected, err_msg=detail)
+  return actual
 
 
 @pytest.mark.parametrize("form", ["scalar", "zero_dim", "shaped"])
-def test_e8m0_mixed_logical_operations_use_original_truth_values(form):
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_e8m0_mixed_logical_operations_use_original_truth_values(
+    form, explicit_dtype):
   values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
   operands = [
       ("python_bool", None, False, True),
@@ -201,32 +222,129 @@ def test_e8m0_mixed_logical_operations_use_original_truth_values(form):
       ("python_complex", None, 0j, 1j),
   ]
   operands += [
-      (np.dtype(source_type).name, source_type, 0, 1j if
-       np.issubdtype(source_type, np.complexfloating) else 1)
-      for source_type in E8M0_MIXED_LOGICAL_TYPES
+      (np.dtype(source_char).name, source_char, 0, 1j if
+       np.dtype(source_char).kind == "c" else 1)
+      for source_char in E8M0_MIXED_LOGICAL_CHARS
   ]
-  for label, source_type, false_value, true_value in operands:
-    if source_type is None and form != "scalar":
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  for label, source_char, false_value, true_value in operands:
+    if source_char is None and form != "scalar":
       continue
-    for raw_value, other_truth in ((false_value, False), (true_value, True)):
-      if form == "scalar":
-        other = raw_value if source_type is None else source_type(raw_value)
-      elif form == "zero_dim":
-        other = np.asarray(raw_value, dtype=source_type)
+    for raw_value in (false_value, true_value):
+      if source_char is None:
+        other = raw_value
       else:
-        other = np.asarray([raw_value], dtype=source_type)
-      expected = {
-          np.logical_and: np.full(256, other_truth, dtype=bool),
-          np.logical_or: np.ones(256, dtype=bool),
-          np.logical_xor: np.full(256, not other_truth, dtype=bool),
-      }
-      for op, expected_truth in expected.items():
-        for left, right, order in ((values, other, "custom-left"),
-                                   (other, values, "custom-right")):
-          actual = op(left, right)
-          message = f"{form} {label}={raw_value}: {op.__name__} {order}"
-          assert actual.dtype == np.dtype(bool), message
-          np.testing.assert_array_equal(actual, expected_truth, err_msg=message)
+        other = _e8m0_logical_operand(raw_value, source_char, form)
+      message = f"{form} {label}={raw_value} explicit_dtype={explicit_dtype}"
+      for op in E8M0_LOGICAL_OPERATIONS:
+        for order in ("custom-left", "custom-right"):
+          _check_e8m0_mixed_logical(
+              values, other, op, order, message, **kwargs)
+
+
+def _e8m0_native_special_values(source_char):
+  source_dtype = np.dtype(source_char)
+  source_type = source_dtype.type
+  if source_dtype.kind == "f":
+    minimum = np.nextafter(source_type(0), source_type(1), dtype=source_dtype)
+    return [
+        source_type(2.0**-48), minimum, source_type(-0.0),
+        source_type(np.nan), source_type(np.inf), source_type(-np.inf),
+    ]
+  if source_dtype.kind != "c":
+    return []
+
+  real_dtype = np.empty((), dtype=source_dtype).real.dtype
+  real_type = real_dtype.type
+  minimum = np.nextafter(real_type(0), real_type(1), dtype=real_dtype)
+
+  def make_complex(real=0.0, imaginary=0.0):
+    value = np.zeros((), dtype=source_dtype)
+    value.real = real
+    value.imag = imaginary
+    return value[()]
+
+  return [
+      make_complex(2.0**-160), make_complex(imaginary=2.0**-160),
+      make_complex(minimum), make_complex(imaginary=minimum),
+      make_complex(-0.0, -0.0), make_complex(np.nan),
+      make_complex(imaginary=np.nan), make_complex(np.inf),
+      make_complex(imaginary=np.inf),
+  ]
+
+
+@pytest.mark.parametrize("form", ["scalar", "zero_dim", "shaped"])
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_e8m0_native_special_values_never_demote_before_truth(
+    form, explicit_dtype):
+  value = np.array([0x7F], dtype=np.uint8).view(en.float8_e8m0)
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  with np.errstate(all="ignore"):
+    for source_char in "efdgFDG":
+      for raw_value in _e8m0_native_special_values(source_char):
+        other = _e8m0_logical_operand(raw_value, source_char, form)
+        message = (f"{form} {source_char}={raw_value} "
+                   f"explicit_dtype={explicit_dtype}")
+        for op in E8M0_LOGICAL_OPERATIONS:
+          for order in ("custom-left", "custom-right"):
+            _check_e8m0_mixed_logical(
+                value, other, op, order, message, **kwargs)
+
+
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_e8m0_python_special_scalars_never_demote_before_truth(explicit_dtype):
+  value = np.array([0x7F], dtype=np.uint8).view(en.float8_e8m0)
+  operands = [
+      2.0**-48, np.nextafter(0.0, 1.0), -0.0, np.nan, np.inf, -np.inf,
+      complex(2.0**-160, 0), complex(0, 2.0**-160),
+      complex(np.nan, 0), complex(0, np.nan),
+      complex(np.inf, 0), complex(0, np.inf),
+  ]
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  for other in operands:
+    message = f"python={other} explicit_dtype={explicit_dtype}"
+    for op in E8M0_LOGICAL_OPERATIONS:
+      for order in ("custom-left", "custom-right"):
+        _check_e8m0_mixed_logical(
+            value, other, op, order, message, **kwargs)
+
+
+@pytest.mark.parametrize("other_form", ["scalar", "zero_dim", "shaped"])
+def test_e8m0_custom_scalars_cover_every_builtin_dtype_character(other_form):
+  values = np.arange(256, dtype=np.uint8).view(en.float8_e8m0)
+  for code in (0x00, 0xFF):
+    custom = values[code]
+    for source_char in E8M0_MIXED_LOGICAL_CHARS:
+      raw_value = 1j if np.dtype(source_char).kind == "c" else 1
+      other = _e8m0_logical_operand(raw_value, source_char, other_form)
+      message = f"custom-scalar={code:#x} {other_form} {source_char}"
+      for op in E8M0_LOGICAL_OPERATIONS:
+        for order in ("custom-left", "custom-right"):
+          for kwargs in ({}, {"dtype": np.bool_}):
+            _check_e8m0_mixed_logical(
+                custom, other, op, order, message, **kwargs)
+
+
+def test_e8m0_mixed_logical_strided_out_and_boolean_signature():
+  custom = np.array([0x7F, 0xFF] * 4, dtype=np.uint8).view(en.float8_e8m0)[::2]
+  other = np.array([
+      0j, 99j, complex(0, 2.0**-160), 99j,
+      complex(2.0**-160, 0), 99j, -0.0, 99j,
+  ], dtype=np.complex128)[::2]
+  for op in E8M0_LOGICAL_OPERATIONS:
+    for order in ("custom-left", "custom-right"):
+      for kwargs in (
+          {}, {"dtype": np.bool_},
+          {"signature": (np.bool_, np.bool_, np.bool_)},
+      ):
+        out_storage = np.array([False, True] * 4, dtype=bool)
+        out = out_storage[::2]
+        untouched = np.ones(8, dtype=bool)
+        untouched[::2] = False
+        actual = _check_e8m0_mixed_logical(
+            custom, other, op, order, "nonuniform strides", out=out, **kwargs)
+        assert actual is out
+        np.testing.assert_array_equal(out_storage[untouched], True)
 
 
 def test_e8m0_same_dtype_logical_operations_cover_every_code_pair():
@@ -237,9 +355,23 @@ def test_e8m0_same_dtype_logical_operations_cover_every_code_pair():
       np.logical_xor: np.zeros((256, 256), dtype=bool),
   }
   for op, expected_truth in expected.items():
-    actual = op(values[:, None], values[None, :])
-    assert actual.dtype == np.dtype(bool)
-    np.testing.assert_array_equal(actual, expected_truth, err_msg=op.__name__)
+    for kwargs in ({}, {"dtype": np.bool_}):
+      actual = op(values[:, None], values[None, :], **kwargs)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected_truth, err_msg=op.__name__)
+  for left, right in (
+      (values[0], values[-1]),
+      (values[:1].reshape(()), values[-1:].reshape(())),
+      (values[:1], values[-1:]),
+  ):
+    for op, expected_truth in (
+        (np.logical_and, True), (np.logical_or, True),
+        (np.logical_xor, False),
+    ):
+      for kwargs in ({}, {"dtype": np.bool_}):
+        actual = op(left, right, **kwargs)
+        assert np.asarray(actual).dtype == np.dtype(bool)
+        np.testing.assert_array_equal(actual, expected_truth)
 
 
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)

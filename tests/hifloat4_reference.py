@@ -24,7 +24,8 @@ import numpy as np
 
 
 _GROUP_SIZE = 64
-_LOG_ZERO_OFFSET = 2.0 ** -1000
+# Keep the NumPy 1.26 float64 scalar promotion under NumPy 2 NEP 50.
+_LOG_ZERO_OFFSET = np.float64(2.0 ** -1000)
 _E6M2_MIN = 2.0 ** -48
 _E6M2_MAX = 49152.0
 
@@ -34,7 +35,7 @@ def _to_bf16(value):
   exponent = np.floor(np.log2(np.abs(value) + _LOG_ZERO_OFFSET))
   if exponent < -126:
     exponent = -126
-  rounded = np.round(value * 2.0 ** (-exponent + 7))
+  rounded = np.round(value * np.float64(2.0 ** (-exponent + 7)))
   return rounded * 2.0 ** (exponent - 7)
 
 
