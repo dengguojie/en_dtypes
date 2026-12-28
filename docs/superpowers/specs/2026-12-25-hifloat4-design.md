@@ -467,6 +467,84 @@ signature assertions, as did the existing 38-test mixed-logical selection,
 both 616-test full source suites, and 506 focused tests under UBSan with no
 diagnostics followed by normal-build restoration.
 
+Round 6 investigated the remaining ordinary custom/bool performance tradeoff
+without changing the round-5 native implementation. The preferred
+built-in-small-integer-peer prototype tried to resolve ordinary calls through
+the existing `(T, signed char, bool)` or `(signed char, T, bool)` loops. It was
+rejected on both correctness and performance grounds. On NumPy 1.26.4, where
+legacy Python-Boolean scalar resolution enters the wrapper, the required
+bool-to-signed-char conversion violates `casting='no'` and `casting='equiv'`;
+the new focused selection produced 12 failures (both targets, all three
+operations, both casting rules). Ordinary ndarray and NumPy-Boolean scalar
+calls on both NumPy versions remain on native all-Boolean resolution, so the
+prototype does not repair their measured layouts. NumPy 2.4.6 completed the
+same 54-test selection without a failure because this resolver path is not
+entered there; that is not evidence of a portable optimization.
+
+A separate temporary specialization of the existing E6M2/E8M0-to-Boolean cast
+was also rejected. It accelerated a two-million-element contiguous E8M0
+`astype(bool)` probe from 445.6 to 33.2 µs but did not address the legacy
+noncontiguous iterator/native-Boolean execution cost: representative NumPy
+1.26.4 strided and broadcast calls remained about 4.66 and 5.27 ns/output,
+respectively. Neither prototype was moved into the checkout. No
+custom bool/T loop, private NumPy loop/capsule mechanism, placeholder
+registration, or feature-target macro was used or restored.
+
+The retained implementation instead gained 54 checked-in casting, signature,
+layout, output/`where`, reduction-initial, index, and Boolean-byteorder
+regressions. Boolean has no distinct non-native-endian descriptor; the tests
+verify that `>`, `<`, and `S` byteorder requests all retain the native `|`
+Boolean descriptor and its semantics. Both NumPy 1.26.4 and 2.4.6 completed
+670 tests with one established torch-dependent skip and the two pre-existing
+complex32 warnings. The NumPy 1.26.4 UBSan build completed 560 focused tests
+with no diagnostics; its normal optimized build was restored and the complete
+670-test suite passed again.
+
+Fresh isolated three-way timing used read-only archive builds of `300a92f`,
+`5a9d90a`, and the small-integer prototype on both NumPy versions. There were
+234 close-in-time, independently ordered three-binary groups per version
+(1,404 fresh workers total), each with Boolean validation, one additional
+warmup, one calibration, and seven measured repeats. Default-call medians are
+shown below. Small/empty rows are microseconds per call; large rows are
+nanoseconds per output. `S` is the rejected small-integer prototype, and the
+last column is its median paired ratio to current. Absolute columns are
+medians within each 12-case group, not extrema.
+
+| NumPy | Form | `300a92f` | `5a9d90a` | S | current/baseline | S/current |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 1.26.4 | scalar (µs) | 2.248 | 2.812 | 2.840 | 1.267x | 1.005x |
+| 1.26.4 | 0-d (µs) | 0.696 | 1.223 | 1.215 | 1.754x | 0.994x |
+| 1.26.4 | empty (µs) | 0.488 | 1.057 | 1.056 | 2.165x | 0.996x |
+| 1.26.4 | contiguous (ns) | 0.704 | 0.337 | 0.339 | 0.576x | 0.996x |
+| 1.26.4 | strided (ns) | 0.723 | 3.893 | 3.897 | 5.508x | 1.000x |
+| 1.26.4 | broadcast (ns) | 1.307 | 3.200 | 3.199 | 2.447x | 1.000x |
+| 2.4.6 | scalar (µs) | 1.566 | 2.132 | 2.124 | 1.368x | 0.998x |
+| 2.4.6 | 0-d (µs) | 0.657 | 1.146 | 1.145 | 1.740x | 1.003x |
+| 2.4.6 | empty (µs) | 0.475 | 1.012 | 1.007 | 2.133x | 0.999x |
+| 2.4.6 | contiguous (ns) | 0.704 | 0.339 | 0.337 | 0.573x | 0.998x |
+| 2.4.6 | strided (ns) | 0.705 | 3.955 | 3.952 | 6.366x | 1.001x |
+| 2.4.6 | broadcast (ns) | 1.267 | 3.199 | 3.200 | 3.071x | 1.001x |
+
+Thus the contiguous improvement remains real, the small-call and severe
+strided/broadcast tradeoff remains, and the prototype provides no repeatable
+speedup rather than a gain that should be excused as noise. Explicit
+`dtype=bool`, all-Boolean signature, reusable-`out`, `where`, and native
+bool/bool controls show the same candidate/current near-unity pattern. Fresh
+31-cycle import groups found no meaningful import change: candidate-minus-
+current internal deltas were +0.072/-0.015 ms on NumPy 1.26.4 and
+-0.058/+0.056 ms on NumPy 2.4.6 for total/post-NumPy imports, respectively.
+A fresh 288-case current reduction campaign again found direct custom
+accumulate close to explicit materialization (contiguous M/C medians
+0.9991-0.9995; reverse medians near 1.0 apart from one host outlier), with all
+24 empty identities correct. This is current/native evidence, not an old/new
+claim against the broken `300a92f` accumulation path. Tracemalloc measured the
+same output-net allocation on baseline/current/prototype and only about 9.3
+KiB additional peak for current contiguous/strided calls, consistent with a
+small conversion buffer rather than a full-output temporary; it does not
+establish allocation volume as the root cause. Full raw timing, allocation,
+build, and final archive evidence is recorded in the round-6 performance-fix
+report. No Q/D optimization or throughput guarantee is added.
+
 The round-2 performance review measured `(64,1024)` quantization/dequantization
 at 0.238299/0.0555576 seconds on the local AArch64 host. Its all-group
 vectorization prototype showed 112.1x/37.9x speedups, but also 4.69x/6.79x peak
