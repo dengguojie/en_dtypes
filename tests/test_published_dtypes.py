@@ -12,6 +12,9 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+from decimal import Decimal
+from fractions import Fraction
+
 import numpy as np
 import pytest
 
@@ -372,6 +375,286 @@ def test_e8m0_same_dtype_logical_operations_cover_every_code_pair():
         actual = op(left, right, **kwargs)
         assert np.asarray(actual).dtype == np.dtype(bool)
         np.testing.assert_array_equal(actual, expected_truth)
+
+
+LOGICAL_REDUCTION_DTYPES = (en.float8_e6m2fnu, en.float8_e8m0)
+
+
+def _strided_boolean_output(size, stride):
+  storage = np.array([False, True] * size, dtype=bool)
+  out = storage[::stride]
+  untouched = np.ones(storage.size, dtype=bool)
+  untouched[::stride] = False
+  before = storage.copy()
+  assert out.shape == (size,)
+  return storage, out, untouched, before
+
+
+def _check_strided_output(storage, out, untouched, before, actual, expected):
+  assert actual is out
+  assert actual.dtype == np.dtype(bool)
+  np.testing.assert_array_equal(actual, expected)
+  np.testing.assert_array_equal(storage[untouched], before[untouched])
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_logical_accumulate_matches_boolean_oracle(dtype, op, explicit_dtype):
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  base = np.array([0x00, 0x01, 0xC0, 0xFF], dtype=np.uint8).view(dtype)
+  for length in (0, 1, 4):
+    values = base[:length]
+    variants = [values]
+    if length == 4:
+      interleaved = np.array(
+          [0x00, 0x80, 0x01, 0x81, 0xC0, 0xFE, 0xFF, 0x7F],
+          dtype=np.uint8).view(dtype)
+      variants.extend([values[::-1], interleaved[::2], interleaved[::-2]])
+    for value in variants:
+      np.testing.assert_array_equal(
+          value.astype(bool), np.ones(value.shape, dtype=bool))
+      expected = op.accumulate(value.astype(bool))
+      actual = op.accumulate(value, **kwargs)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+      for stride in (2, -2):
+        storage, out, untouched, before = _strided_boolean_output(length, stride)
+        with_out = op.accumulate(value, out=out, **kwargs)
+        _check_strided_output(
+            storage, out, untouched, before, with_out, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("axis", [0, 1, -1])
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_logical_accumulate_multidimensional_axes(
+    dtype, op, axis, explicit_dtype):
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  values = np.array([
+      0x00, 0x01, 0xC0, 0xFF, 0x80, 0xFE, 0x7F, 0x02,
+      0x03, 0x04, 0x05, 0x06,
+  ], dtype=np.uint8).view(dtype).reshape(2, 2, 3)
+  expected = op.accumulate(values.astype(bool), axis=axis)
+  actual = op.accumulate(values, axis=axis, **kwargs)
+  assert actual.dtype == np.dtype(bool)
+  np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_logical_reduceat_matches_boolean_oracle(dtype, op, explicit_dtype):
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  values = np.array(
+      [0x00, 0x01, 0xC0, 0xFF, 0x80, 0xFE], dtype=np.uint8).view(dtype)
+  for indices in ([0, 2, 2, 5], [3, 1, 1, 4], []):
+    indices = np.asarray(indices, dtype=np.intp)
+    expected = op.reduceat(values.astype(bool), indices)
+    actual = op.reduceat(values, indices, **kwargs)
+    assert actual.dtype == np.dtype(bool)
+    np.testing.assert_array_equal(actual, expected)
+    for stride in (2, -2):
+      storage, out, untouched, before = _strided_boolean_output(
+          indices.size, stride)
+      with_out = op.reduceat(values, indices, out=out, **kwargs)
+      _check_strided_output(
+          storage, out, untouched, before, with_out, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("axis", [0, -1])
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_logical_reduceat_multidimensional_axes(
+    dtype, op, axis, explicit_dtype):
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  values = np.array([
+      0x00, 0x01, 0xC0, 0xFF, 0x80, 0xFE, 0x7F, 0x02,
+  ], dtype=np.uint8).view(dtype).reshape(2, 4)
+  indices = np.array([0, 1, 1, 3] if axis == -1 else [0, 1, 1],
+                     dtype=np.intp)
+  expected = op.reduceat(values.astype(bool), indices, axis=axis)
+  actual = op.reduceat(values, indices, axis=axis, **kwargs)
+  assert actual.dtype == np.dtype(bool)
+  np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("explicit_dtype", [False, True])
+def test_logical_empty_reduce_identities_and_ordinary_reduce(
+    dtype, op, explicit_dtype):
+  kwargs = {"dtype": np.bool_} if explicit_dtype else {}
+  empty = np.array([], dtype=np.uint8).view(dtype)
+  expected_identity = op.reduce(empty.astype(bool))
+  identity = op.reduce(empty, **kwargs)
+  assert np.asarray(identity).dtype == np.dtype(bool)
+  np.testing.assert_array_equal(identity, expected_identity)
+  assert bool(identity) == (op is np.logical_and)
+
+  values = np.array([0x00, 0x01, 0xC0, 0xFF], dtype=np.uint8).view(dtype)
+  for value in (values, values[::-1]):
+    expected = op.reduce(value.astype(bool))
+    actual = op.reduce(value, **kwargs)
+    assert np.asarray(actual).dtype == np.dtype(bool)
+    np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype,codes", [
+    (en.hifloat8, [0x00, 0x3C, 0x7C, 0xFF]),
+    (en.float4_e1m2, [0x00, 0x04, 0x08, 0x0F]),
+    (np.float32, [0.0, 1.0, np.nan, -0.0]),
+])
+def test_logical_accumulation_non_target_peer_controls(dtype, codes):
+  values = np.asarray(codes, dtype=dtype)
+  for op in E8M0_LOGICAL_OPERATIONS:
+    for kwargs in ({}, {"dtype": np.bool_}):
+      expected = op.accumulate(values.astype(bool))
+      actual = op.accumulate(values, **kwargs)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+      indices = np.array([0, 2, 2], dtype=np.intp)
+      expected = op.reduceat(values.astype(bool), indices)
+      actual = op.reduceat(values, indices, **kwargs)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+def test_logical_mixed_explicit_signature_and_outer_unchanged(dtype, op):
+  custom = np.array([0x00, 0xFF], dtype=np.uint8).view(dtype)
+  other = np.array([False, True], dtype=bool)
+  for order in ("custom-left", "custom-right"):
+    left, right = ((custom, other) if order == "custom-left" else
+                   (other, custom))
+    expected = op(left.astype(bool), right.astype(bool))
+    resolved = op._resolve_dtypes_and_context(
+        (left.dtype, right.dtype, None))[0]
+    assert resolved == (np.dtype(bool), np.dtype(bool), np.dtype(bool))
+    numeric = np.array([0, 1], dtype=np.int16)
+    numeric_left, numeric_right = ((custom, numeric) if order == "custom-left"
+                                   else (numeric, custom))
+    resolved = op._resolve_dtypes_and_context(
+        (numeric_left.dtype, numeric_right.dtype, None))[0]
+    assert resolved == (
+        numeric_left.dtype, numeric_right.dtype, np.dtype(bool))
+    signature = (np.bool_, np.bool_, np.bool_)
+    for kwargs in ({}, {"dtype": np.bool_}, {"signature": signature}):
+      actual = op(left, right, **kwargs)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+    expected_outer = op.outer(left.astype(bool), right.astype(bool))
+    actual_outer = op.outer(left, right)
+    assert actual_outer.dtype == np.dtype(bool)
+    np.testing.assert_array_equal(actual_outer, expected_outer)
+
+
+class _TruthOnlyObject:
+
+  def __init__(self, truth):
+    self.truth = truth
+
+  def __bool__(self):
+    return self.truth
+
+  def __int__(self):
+    raise AssertionError("object must not be numerically coerced")
+
+  def __float__(self):
+    raise AssertionError("object must not be numerically coerced")
+
+
+def _check_object_logical(op, custom, other, order, explicit_form):
+  left, right = ((custom, other) if order == "custom-left" else
+                 (other, custom))
+  left_truth = left.astype(bool)
+  right_truth = right.astype(bool)
+  if explicit_form == "default":
+    try:
+      expected = op(left.astype(object), right.astype(object))
+    except Exception as error:  # Preserve the native object-loop behavior.
+      with pytest.raises(type(error)):
+        op(left, right)
+      return
+    actual = op(left, right)
+    assert np.asarray(actual).dtype == np.asarray(expected).dtype
+  else:
+    kwargs = ({"dtype": np.bool_} if explicit_form == "dtype" else
+              {"signature": (None, None, np.bool_)})
+    expected = op(left_truth, right_truth)
+    actual = op(left, right, **kwargs)
+    assert np.asarray(actual).dtype == np.dtype(bool)
+  np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+def test_zero_dim_object_explicit_boolean_logical_uses_python_truth(dtype, op):
+  custom = np.array([0x00, 0xC0], dtype=np.uint8).view(dtype)
+  values = (
+      0, 1, Decimal("0"), Decimal("0.5"), Fraction(0, 1), Fraction(1, 2),
+      _TruthOnlyObject(False), _TruthOnlyObject(True),
+  )
+  for value in values:
+    other = np.asarray(value, dtype=object)
+    for order in ("custom-left", "custom-right"):
+      for explicit_form in ("default", "dtype", "signature"):
+        _check_object_logical(op, custom, other, order, explicit_form)
+      actual = op(
+          *((custom, other) if order == "custom-left" else (other, custom)),
+          signature=(np.bool_, np.bool_, np.bool_))
+      expected = op(custom.astype(bool), np.asarray(other).astype(bool))
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+def test_shaped_object_and_native_explicit_boolean_controls(dtype, op):
+  custom = np.array(
+      [0x00, 0x01, 0xC0, 0xFE], dtype=np.uint8).view(dtype)
+  other = np.array(
+      [0, Decimal("0.5"), Fraction(0, 1), Fraction(1, 2)], dtype=object)
+  for order in ("custom-left", "custom-right"):
+    for explicit_form in ("default", "dtype", "signature"):
+      _check_object_logical(op, custom, other, order, explicit_form)
+
+  native = np.array([0, 2], dtype=np.int64)
+  zero_dim = np.asarray(Fraction(1, 2), dtype=object)
+  for order in ("custom-left", "custom-right"):
+    for explicit_form in ("default", "dtype", "signature"):
+      _check_object_logical(op, native, zero_dim, order, explicit_form)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+@pytest.mark.parametrize("other_dtype", ["U1", "S1", "V1"])
+def test_explicit_boolean_does_not_broaden_string_or_void(dtype, op,
+                                                          other_dtype):
+  custom = np.array([0x00], dtype=np.uint8).view(dtype)
+  other = np.ones((), dtype=other_dtype)
+  for left, right in ((custom, other), (other, custom)):
+    if np.__version__.startswith("1."):
+      with pytest.raises(TypeError):
+        op(left, right, dtype=np.bool_)
+    else:
+      expected = op(left.astype(bool), right.astype(bool), dtype=np.bool_)
+      actual = op(left, right, dtype=np.bool_)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+
+
+@pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
+@pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
+def test_explicit_boolean_does_not_broaden_opaque_scale(dtype, op):
+  custom = np.array([0x00], dtype=np.uint8).view(dtype)
+  other = np.zeros((), dtype=en.hifloat4_scale)
+  for left, right in ((custom, other), (other, custom)):
+    with pytest.raises(TypeError):
+      op(left, right, dtype=np.bool_)
 
 
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)

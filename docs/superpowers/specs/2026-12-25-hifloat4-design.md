@@ -361,33 +361,27 @@ exactly `hifloat4`, `hifloat4_scale`, `float8_e6m2fnu`,
 identity, view, two-tensor, raw-layout, strict-dtype, shape, and float32
 contracts above.
 
-After the accepted review fixes through round 4, local source validation under
-NumPy 1.26.4 completed with 475 passed, one skipped torch-dependent test, and
-only the two pre-existing complex32 warnings. The complete 88-test E6M2 module,
-83-test published-dtype module, and 194-test HiFloat4 module (365 tests total)
-also passed in a UBSan-instrumented build with no sanitizer diagnostics; a
-normal optimized build was restored afterward. The rebuilt 259-member sdist
-contains the HiFloat4 Python module and C++ headers, every tracked test and the
-instrumented reference, and all license/notice files, with no probe or TODO
-files. All 16 required source/test/reference/README/license/notice members were
-byte-identical to the worktree. Installation of that sdist into a fresh isolated
-NumPy 1.26.4 environment and execution of the tests extracted from the same
-archive completed with 475 passed, one skipped torch-dependent test, and the
-same two warnings. The imported extension was verified to come from that
-environment rather than the source or editable build.
+After the accepted review fixes through round 5, local source validation under
+both NumPy 1.26.4 and NumPy 2.4.6 completed with 616 passed, one skipped
+torch-dependent test, and only the two pre-existing complex32 warnings. The
+complete 88-test E6M2 module, 224-test published-dtype module, and 194-test
+HiFloat4 module (506 tests total) also passed in a UBSan-instrumented NumPy
+1.26.4 build with no sanitizer diagnostics; a normal optimized build was
+restored afterward and the full source suite passed again.
 
-An isolated Python 3.11/NumPy 2.4.6 environment also built the branch and the
-exact sdist. The 38-test mixed-logical selection and the complete E6M2 plus
-published-dtype modules passed there (38 and 171 tests respectively), including
-both 288-call explicit-`dtype=bool` matrices. The checked-in numerical reference
-now pins its zero offset and BF16 scaling multiplier to float64, preserving the
-pinned NumPy 1.26 scalar arithmetic under NumPy 2 NEP 50. This changes only test
-compatibility, not product quantization or official numerical semantics. After
-that correction, the complete NumPy 2.4.6 source suite and a fresh isolated
-installed-archive suite each completed with 475 passed, one skipped
-torch-dependent test, and the same two complex32 warnings. A fresh NumPy 1.26.4
-installation of the same rebuilt archive also passed all 475 tests with the same
-skip and warnings.
+The checked-in numerical reference retains its round-4 float64 zero offset and
+BF16 scaling multiplier, preserving pinned NumPy 1.26 scalar arithmetic under
+NumPy 2 NEP 50 without changing product quantization. The final 259-member
+sdist has SHA-256
+`f75679e7585512f8307b6e4c86a8ef5f7f50bc519c6725d6f16d4d371a551760`.
+It contains the HiFloat4 Python module and C++ headers, every tracked test and
+the instrumented reference, and all license/notice files, with no probe, TODO,
+or shared-library members. All 31 required source/test/reference/build/README/
+license/notice members were byte-identical to the worktree. Fresh isolated
+NumPy 1.26.4 and NumPy 2.4.6 installations of that exact archive each passed
+616 tests extracted from the archive, with the same single torch-dependent skip
+and two warnings. Their imported extensions were verified to come from the
+fresh environments rather than the source or editable builds.
 
 The review fixes cover arbitrary-high-bit Float4/Float6/HiFloat4 comparisons,
 opaque-scale `arange` rejection, checked E6M2 integer conversion, explicit
@@ -430,6 +424,48 @@ saved resolver unchanged. Registration introspection confirmed
 37 unique signatures per operation and target dtype, including exactly one T,T
 loop; no same-T replacement was needed. Widest-first registration alone was
 tested and did not fix the legacy scalar behavior, so it was not adopted.
+
+Round 5 addresses the reduction-specific incompatibility in that design.
+Reduction dispatch supplies `(NULL,T,NULL)` without an output, or
+`(bool,T,NULL)` with a Boolean output. The mixed `(bool,T,bool)` loop is the
+only such loop whose first and third DTypes match, so NumPy accepts it as
+reduction-compatible and prefers its exact second input to the native
+all-Boolean loop. Its ordinary descriptor resolver then preserves
+`(bool,T,bool)`, while `accumulate` and `reduceat` require uniform descriptors.
+Focused instrumentation confirmed that this simple ArrayMethod path did not
+invoke the round-4 type-resolver wrapper at all.
+
+The final public-API-compatible design registers no custom bool/T loop in
+either operand order. All non-Boolean built-in mixed loops and the original
+same-T loop remain unchanged. Ordinary custom/bool calls use the scoped
+resolver to select native `(bool,bool,bool)`, preserving original truth because
+the custom dtype already has a correct Boolean cast and the other operand is
+already Boolean. Runtime inspection on both NumPy versions confirms
+all-Boolean resolution in both custom/bool orders, exact custom descriptors
+for non-Boolean mixed calls in both orders, and all-Boolean reduction. With no
+custom bool/T loop present, NumPy's native accumulation path is compatible and
+supplies native identities; no reduction-layout special case is needed. Empty
+accumulation stays empty, empty reduction has AND=true and OR/XOR=false, and
+reduceat retains native segment and output semantics.
+
+For output-only Boolean resolution with an E6M2/E8M0 operand and an
+`NPY_OBJECT` peer, the resolver likewise selects `(bool,bool,bool)`, so Python
+object truth is used without numeric object coercion. A null type tuple still
+uses the native object loop, while strings, void, and opaque-scale operands do
+not enter this path. Tuple/descriptor ownership remains scoped to each call.
+
+An earlier exploratory candidate using a temporary `NPY_VOID` registration,
+direct `_loops` replacement, capsule loop rewriting, and a NumPy feature-target
+macro was explicitly discarded and is superseded by this simpler design. No
+placeholder registration, private loop-structure mutation, capsule rewrite, or
+feature-target change remains; `en_dtypes/src/numpy.h` has no diff.
+
+Both-version RED runs recorded 90 failures on NumPy 1.26.4 (84 accumulation
+and six object tests) and 84 on NumPy 2.4.6 (accumulation only). The completed
+141-test focused selection then passed on both versions, including runtime
+signature assertions, as did the existing 38-test mixed-logical selection,
+both 616-test full source suites, and 506 focused tests under UBSan with no
+diagnostics followed by normal-build restoration.
 
 The round-2 performance review measured `(64,1024)` quantization/dequantization
 at 0.238299/0.0555576 seconds on the local AArch64 host. Its all-group

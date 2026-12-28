@@ -757,8 +757,9 @@ bool RegisterFloatCasts() {
 // order, and scalar matching may narrow before the loop sees its input. Pin
 // exact input descriptors for the supported mixed signatures so truth is
 // evaluated without that narrowing. This also avoids the explicit dtype=bool
-// resolver stopping at the first incompatible user loop. Every other call,
-// including an explicitly specified input signature, delegates unchanged.
+// resolver stopping at the first incompatible user loop. Other ordinary
+// operand/signature forms delegate unchanged; bool/custom and output-only
+// object calls have the narrowly scoped all-Boolean paths below.
 inline bool IsExactMixedLogicalBuiltin(int type_num) {
   switch (type_num) {
     case NPY_BOOL:
@@ -785,18 +786,19 @@ inline bool IsExactMixedLogicalBuiltin(int type_num) {
   }
 }
 
+inline bool IsExactMixedLogicalTarget(int type_num) {
+  return type_num == EnFloatType<float8_e6m2fnu>::Dtype() ||
+         type_num == EnFloatType<float8_e8m0>::Dtype();
+}
+
 inline bool HasExactMixedLogicalLoop(PyArrayObject** operands) {
   if (operands[0] == nullptr || operands[1] == nullptr) {
     return false;
   }
   const int left = PyArray_DESCR(operands[0])->type_num;
   const int right = PyArray_DESCR(operands[1])->type_num;
-  const bool left_custom =
-      left == EnFloatType<float8_e6m2fnu>::Dtype() ||
-      left == EnFloatType<float8_e8m0>::Dtype();
-  const bool right_custom =
-      right == EnFloatType<float8_e6m2fnu>::Dtype() ||
-      right == EnFloatType<float8_e8m0>::Dtype();
+  const bool left_custom = IsExactMixedLogicalTarget(left);
+  const bool right_custom = IsExactMixedLogicalTarget(right);
   return (left_custom && (left == right || IsExactMixedLogicalBuiltin(right))) ||
          (right_custom &&
           (left == right || IsExactMixedLogicalBuiltin(left)));
@@ -816,6 +818,71 @@ inline bool CanUseExactMixedLogicalLoop(PyObject* type_tup) {
          reinterpret_cast<PyArray_Descr*>(output)->type_num == NPY_BOOL;
 }
 
+inline bool HasNativeBoolCustomLogicalLoop(PyArrayObject** operands) {
+  if (operands[0] == nullptr || operands[1] == nullptr) {
+    return false;
+  }
+  const int left = PyArray_DESCR(operands[0])->type_num;
+  const int right = PyArray_DESCR(operands[1])->type_num;
+  return (IsExactMixedLogicalTarget(left) && right == NPY_BOOL) ||
+         (IsExactMixedLogicalTarget(right) && left == NPY_BOOL);
+}
+
+inline bool CanUseNativeBoolCustomLogicalLoop(PyArrayObject** operands,
+                                              PyObject* type_tup) {
+  if (CanUseExactMixedLogicalLoop(type_tup)) {
+    return true;
+  }
+  if (!PyTuple_CheckExact(type_tup) || PyTuple_GET_SIZE(type_tup) != 3) {
+    return false;
+  }
+  PyObject* output = PyTuple_GET_ITEM(type_tup, 2);
+  if (!PyArray_DescrCheck(output) ||
+      reinterpret_cast<PyArray_Descr*>(output)->type_num != NPY_BOOL) {
+    return false;
+  }
+  for (int i = 0; i < 2; ++i) {
+    PyObject* input = PyTuple_GET_ITEM(type_tup, i);
+    if (input == Py_None) {
+      continue;
+    }
+    if (!PyArray_DescrCheck(input) || operands[i] == nullptr ||
+        reinterpret_cast<PyArray_Descr*>(input)->type_num !=
+            PyArray_DESCR(operands[i])->type_num) {
+      return false;
+    }
+  }
+  return true;
+}
+
+inline bool HasOutputOnlyObjectLogicalLoop(PyArrayObject** operands,
+                                           PyObject* type_tup) {
+  if (type_tup == nullptr || !CanUseExactMixedLogicalLoop(type_tup) ||
+      operands[0] == nullptr || operands[1] == nullptr) {
+    return false;
+  }
+  const int left = PyArray_DESCR(operands[0])->type_num;
+  const int right = PyArray_DESCR(operands[1])->type_num;
+  return (IsExactMixedLogicalTarget(left) && right == NPY_OBJECT) ||
+         (IsExactMixedLogicalTarget(right) && left == NPY_OBJECT);
+}
+
+inline int ResolveWithBooleanLogicalLoop(
+    PyUFuncObject* ufunc, NPY_CASTING casting, PyArrayObject** operands,
+    PyArray_Descr** out_dtypes, PyUFunc_TypeResolutionFunc* original) {
+  Safe_PyObjectPtr bool_dtype = make_safe(
+      reinterpret_cast<PyObject*>(PyArray_DescrFromType(NPY_BOOL)));
+  if (!bool_dtype) {
+    return -1;
+  }
+  Safe_PyObjectPtr bool_type_tup = make_safe(
+      PyTuple_Pack(3, bool_dtype.get(), bool_dtype.get(), bool_dtype.get()));
+  if (!bool_type_tup) {
+    return -1;
+  }
+  return original(ufunc, casting, operands, bool_type_tup.get(), out_dtypes);
+}
+
 inline int ResolveExactMixedLogicalLoop(
     PyUFuncObject* ufunc, NPY_CASTING casting, PyArrayObject** operands,
     PyObject* type_tup, PyArray_Descr** out_dtypes,
@@ -824,6 +891,15 @@ inline int ResolveExactMixedLogicalLoop(
     PyErr_SetString(PyExc_RuntimeError,
                     "missing original logical ufunc type resolver");
     return -1;
+  }
+  if (HasNativeBoolCustomLogicalLoop(operands) &&
+      CanUseNativeBoolCustomLogicalLoop(operands, type_tup)) {
+    return ResolveWithBooleanLogicalLoop(ufunc, casting, operands, out_dtypes,
+                                         original);
+  }
+  if (HasOutputOnlyObjectLogicalLoop(operands, type_tup)) {
+    return ResolveWithBooleanLogicalLoop(ufunc, casting, operands, out_dtypes,
+                                         original);
   }
   if (HasExactMixedLogicalLoop(operands) &&
       CanUseExactMixedLogicalLoop(type_tup)) {
@@ -877,6 +953,11 @@ bool RegisterExactMixedLogicalTypeResolver(PyObject* numpy, const char* name) {
 
 template <typename T, typename OtherT, template <typename> class Functor>
 bool RegisterMixedLogicalUFunc(PyObject* numpy, const char* name) {
+  if constexpr (std::is_same_v<OtherT, bool>) {
+    // Native bool/bool resolution already preserves both operands' truth and
+    // is the only signature compatible with accumulation's uniform dtypes.
+    return true;
+  }
   return RegisterUFunc<BinaryUFunc2<T, OtherT, bool, Functor<T>>, T>(numpy,
                                                                       name) &&
          RegisterUFunc<BinaryUFunc2<OtherT, T, bool, Functor<T>>, T>(numpy,
