@@ -989,9 +989,16 @@ def test_quantize_rejects_unrepresentable_nan_payload_without_mutation(
   with warnings.catch_warnings():
     warnings.simplefilter("error")
     _, _, reference_output = reference_hifx4_axis0(values)
-  np.testing.assert_array_equal(
-      reference_output.view(np.uint32),
-      np.full((64, 1), official_word, dtype=np.uint32))
+  output_words = reference_output.view(np.uint32)
+  # The active NaN payload is portable, but its propagation to other elements
+  # is platform-dependent: x86_64 canonicalizes them while AArch64 preserves
+  # the payload. The public API rejects the input because neither behavior can
+  # be represented by the raw E6M2-scale/S1P2-element model.
+  assert output_words[0, 0] == official_word
+  assert np.isnan(reference_output).all()
+  assert np.all((output_words == official_word) |
+                (output_words == 0x7FC00000))
+  assert np.any(output_words == official_word)
   with pytest.raises(ValueError, match="0x{:08X}".format(word)) as exc_info:
     hifloat4_quantize(values, axis=0)
   message = str(exc_info.value)
