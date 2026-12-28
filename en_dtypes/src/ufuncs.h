@@ -341,6 +341,11 @@ struct SignMask<float4_e1m2> {
 };
 
 template <>
+struct SignMask<hifloat4> {
+    static constexpr BitsType<hifloat4> value = 0x08;
+};
+
+template <>
 struct SignMask<float6_e2m3> {
     static constexpr BitsType<float6_e2m3> value = 0b00'1'00'000;
 };
@@ -353,6 +358,11 @@ struct SignMask<float6_e3m2> {
 template <>
 struct SignMask<float8_e8m0> {
     static constexpr BitsType<float8_e8m0> value = 0b0000'0000;
+};
+
+template <>
+struct SignMask<float8_e6m2fnu> {
+    static constexpr BitsType<float8_e6m2fnu> value = 0x00;
 };
 
 template <typename T>
@@ -415,6 +425,14 @@ struct Heaviside {
       return h0;
     }
     return sign_x ? T(0.0f) : T(1.0f);
+  }
+};
+template <>
+struct Heaviside<float8_e6m2fnu> {
+  float8_e6m2fnu operator()(float8_e6m2fnu x, float8_e6m2fnu h0) {
+    (void)h0;
+    // Code zero is the positive value 2**-48, not numeric zero.
+    return Eigen::numext::isnan(x) ? x : float8_e6m2fnu::FromRep(0xC0);
   }
 };
 template <typename T>
@@ -519,6 +537,13 @@ struct Sign {
       return a;
     }
     return sign_a ? T(-1) : T(1);
+  }
+};
+template <>
+struct Sign<float8_e6m2fnu> {
+  float8_e6m2fnu operator()(float8_e6m2fnu a) {
+    // Every finite E6M2 value is positive, including encoding 0x00.
+    return Eigen::numext::isnan(a) ? a : float8_e6m2fnu::FromRep(0xC0);
   }
 };
 template <typename T>
@@ -675,25 +700,36 @@ struct Fmin {
 };
 
 template <typename T>
+bool LogicalTruthValue(T a) {
+  if constexpr (is_complex_v<T>) {
+    return a.real() != 0 || a.imag() != 0;
+  } else {
+    return static_cast<bool>(a);
+  }
+}
+template <typename T>
 struct LogicalNot {
   npy_bool operator()(T a) { return !static_cast<bool>(a); }
 };
 template <typename T>
 struct LogicalAnd {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) && static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) && LogicalTruthValue(b);
   }
 };
 template <typename T>
 struct LogicalOr {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) || static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) || LogicalTruthValue(b);
   }
 };
 template <typename T>
 struct LogicalXor {
-  npy_bool operator()(T a, T b) {
-    return static_cast<bool>(a) ^ static_cast<bool>(b);
+  template <typename A, typename B>
+  npy_bool operator()(A a, B b) {
+    return LogicalTruthValue(a) ^ LogicalTruthValue(b);
   }
 };
 
@@ -705,7 +741,7 @@ struct NextAfter {
     if (Eigen::numext::isnan(from) || Eigen::numext::isnan(to)) {
       return std::numeric_limits<T>::quiet_NaN();
     }
-    if (from_rep == to_rep) {
+    if (from_rep == to_rep || from == to) {
       return to;
     }
     auto [from_sign, from_abs] = SignAndMagnitude(from);
@@ -723,7 +759,8 @@ struct NextAfter {
         (from_abs > to_abs || from_sign != to_sign)
             ? static_cast<BitsType<T>>(-1)
             : static_cast<BitsType<T>>(1);
-    BitsType<T> out_int = from_rep + magnitude_adjustment;
+    BitsType<T> out_int =
+        static_cast<BitsType<T>>(from_sign | from_abs) + magnitude_adjustment;
     T out = Eigen::numext::bit_cast<T>(out_int);
     // Some non-IEEE compatible formats may have a representation for NaN
     // instead of -0, ensure we return a zero in such cases.

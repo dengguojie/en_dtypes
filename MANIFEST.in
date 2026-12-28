@@ -1,4 +1,5 @@
 recursive-include en_dtypes *.h
+include tests/hifloat4_reference.py
 include third_party/eigen/Eigen/Core
 recursive-include third_party/eigen/Eigen/src/plugins *.inc
 recursive-include third_party/eigen/Eigen/src/Core *.h

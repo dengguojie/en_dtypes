@@ -46,10 +46,11 @@ namespace floatn_internal {
 // Forward-declarations of classes.
 class float4_e2m1;
 class float4_e1m2;
+class hifloat4;
 class float6_e2m3;
 class float6_e3m2;
 class float8_e8m0;
-
+class float8_e6m2fnu;
 
 // Stores the n-bit float value in the low n bits of a byte.  The upper
 // bits are left as 0(bit).
@@ -83,8 +84,12 @@ class floatn_base {
 
   constexpr uint8_t rep() const { return rep_; }
 
-  template <typename T,
-            typename EnableIf = std::enable_if<std::is_arithmetic_v<T>>>
+  template <
+      typename T,
+      typename EnableIf = std::enable_if<std::is_arithmetic_v<T>>,
+      std::enable_if_t<!(std::is_same_v<Derived, float8_e6m2fnu> &&
+                         std::is_integral_v<T> && !std::is_same_v<T, bool>),
+                       int> = 0>
   explicit EIGEN_DEVICE_FUNC operator T() const {
     return static_cast<T>(static_cast<float>(derived()));
   }
@@ -211,7 +216,7 @@ class floatn_base {
     const uint8_t x_abs_bits =
         Eigen::numext::bit_cast<uint8_t>(Eigen::numext::abs(x));
     const uint8_t x_bits = Eigen::numext::bit_cast<uint8_t>(x);
-    const uint8_t x_sign = x_bits ^ x_abs_bits;
+    const uint8_t x_sign = (x_bits ^ x_abs_bits) & sign_mask;
     return {x_sign, x_abs_bits};
   }
 
@@ -286,6 +291,18 @@ class float4_e1m2 : public floatn_base<4, float4_e1m2> {
       : float4_e1m2(ConvertFrom(f)) {}
 };
 
+class hifloat4 : public floatn_base<4, hifloat4> {
+  // HiFloat4 elements share the E1M2 encoding but have an independent dtype.
+ private:
+  using Base = floatn_base<4, hifloat4>;
+  friend class floatn_base<4, hifloat4>;
+  using Base::Base;
+
+ public:
+  template <typename T, RequiresIsDerivedFromFloatNBase<4, T> = 0>
+  explicit EIGEN_DEVICE_FUNC hifloat4(T f) : hifloat4(ConvertFrom(f)) {}
+};
+
 class float6_e2m3 : public floatn_base<6, float6_e2m3> {
   // Exponent: 2, Mantissa: 3, bias: 1.
   // Extended range: no inf, no NaN.
@@ -350,6 +367,92 @@ class float8_e8m0 : public floatn_base<8, float8_e8m0> {
     return float8_e8m0{float{Base::derived()} - float{other}};
   }
 };
+
+template <typename To>
+constexpr EIGEN_DEVICE_FUNC To CastE6M2ToInteger(float8_e6m2fnu from);
+
+class float8_e6m2fnu : public floatn_base<8, float8_e6m2fnu> {
+  // Exponent: 6, Mantissa: 2, bias: 48.
+  // Finite unsigned values use 0x00..0xFE; 0xFF is NaN. There is no zero.
+ private:
+  using Base = floatn_base<8, float8_e6m2fnu>;
+  friend class floatn_base<8, float8_e6m2fnu>;
+  using Base::Base;
+
+ public:
+  template <typename T, RequiresIsDerivedFromFloatNBase<8, T> = 0>
+  explicit EIGEN_DEVICE_FUNC float8_e6m2fnu(T f)
+      : float8_e6m2fnu(ConvertFrom(f)) {}
+  template <typename T,
+            std::enable_if_t<std::is_integral_v<T> &&
+                                 !std::is_same_v<T, bool>,
+                             int> = 0>
+  explicit constexpr EIGEN_DEVICE_FUNC operator T() const {
+    return CastE6M2ToInteger<T>(*this);
+  }
+  explicit EIGEN_DEVICE_FUNC operator bool() const {
+    // Every encoding is nonzero, including the NaN encoding.
+    return true;
+  }
+  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator==(
+      const float8_e6m2fnu& other) const {
+    return rep() != 0xFF && other.rep() != 0xFF && rep() == other.rep();
+  }
+  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC bool operator!=(
+      const float8_e6m2fnu& other) const {
+    return !(*this == other);
+  }
+  constexpr float8_e6m2fnu operator-() const {
+    // E6M2 has no negative values or zero.
+    return float8_e6m2fnu::FromRep(0xFF);
+  }
+
+  EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC float8_e6m2fnu
+  operator-(const float8_e6m2fnu& other) const {
+    return float8_e6m2fnu{float{Base::derived()} - float{other}};
+  }
+};
+
+template <typename To>
+constexpr EIGEN_DEVICE_FUNC To CastE6M2ToInteger(float8_e6m2fnu from) {
+  static_assert(std::is_integral_v<To> && !std::is_same_v<To, bool>,
+                "E6M2 checked casts require a non-bool integer destination");
+  const uint8_t rep = from.rep();
+  if (rep == 0xFF) {
+    return To{0};
+  }
+
+  // Every finite value is (4 + mantissa) * 2**(exponent_field - 50).
+  // Compute its truncation with bounded integer shifts, without a
+  // floating-to-integral cast.
+  const uint32_t exponent = rep >> 2;
+  const uint32_t significand = 4 + (rep & 3);
+  uint32_t truncated = 0;
+  if (exponent >= 48 && exponent < 50) {
+    truncated = significand >> (50 - exponent);
+  } else if (exponent >= 50) {
+    truncated = significand << (exponent - 50);
+  }
+
+  if (static_cast<uint64_t>(truncated) >
+      static_cast<uint64_t>(std::numeric_limits<To>::max())) {
+    return To{0};
+  }
+  return static_cast<To>(truncated);
+}
+
+static_assert(
+    static_cast<int>(float8_e6m2fnu::FromRep(0xFF)) == 0,
+    "direct E6M2 NaN-to-integer conversion must produce zero");
+static_assert(
+    static_cast<int8_t>(float8_e6m2fnu::FromRep(0xFE)) == 0,
+    "direct E6M2 small-destination overflow must produce zero");
+static_assert(
+    static_cast<int>(float8_e6m2fnu::FromRep(0xC3)) == 1,
+    "direct E6M2 integer conversion must truncate toward zero");
+static_assert(
+    static_cast<uint16_t>(float8_e6m2fnu::FromRep(0xFE)) == 49152,
+    "direct E6M2 maximum-finite conversion must be exact");
 
 constexpr double ConstexprAbs(double x) { return x < 0.0 ? -x : x; }
 
@@ -550,6 +653,24 @@ struct numeric_limits_float4_e1m2 : public numeric_limits_floatn_base {
   }
 };
 
+struct numeric_limits_hifloat4 : public numeric_limits_float4_e1m2 {
+  static constexpr hifloat4 min() { return hifloat4::FromRep(0b0'1'00); }
+  static constexpr hifloat4 lowest() { return hifloat4::FromRep(0b1'1'11); }
+  static constexpr hifloat4 max() { return hifloat4::FromRep(0b0'1'11); }
+  static constexpr hifloat4 epsilon() { return hifloat4::FromRep(0b0'0'01); }
+  static constexpr hifloat4 round_error() {
+    return hifloat4::FromRep(0b0'0'10);
+  }
+  static constexpr hifloat4 infinity() { return hifloat4::FromRep(0b0'1'11); }
+  static constexpr hifloat4 quiet_NaN() { return hifloat4::FromRep(0b0'0'00); }
+  static constexpr hifloat4 signaling_NaN() {
+    return hifloat4::FromRep(0b0'0'00);
+  }
+  static constexpr hifloat4 denorm_min() {
+    return hifloat4::FromRep(0b0'0'01);
+  }
+};
+
 struct numeric_limits_float6_e2m3 : public numeric_limits_floatn_base {
  private:
   static inline constexpr const int kExponentBias = 1;
@@ -726,6 +847,62 @@ struct numeric_limits_float8_e8m0 : public numeric_limits_floatn_base {
   }
 };
 
+struct numeric_limits_float8_e6m2fnu : public numeric_limits_floatn_base {
+  static inline constexpr const bool is_signed = false;
+  static inline constexpr const bool has_quiet_NaN = true;
+  static inline constexpr const std::float_denorm_style has_denorm =
+      std::denorm_absent;
+  static inline constexpr const bool has_signaling_NaN = false;
+
+ private:
+  static inline constexpr const int kExponentBias = 48;
+  static inline constexpr const int kMantissaBits = 2;
+
+ public:
+  // NOLINTBEGIN: these names must match std::numeric_limits.
+  static inline constexpr const int digits = kMantissaBits + 1;
+  static inline constexpr const int digits10 = Digits10FromDigits(digits);
+  static inline constexpr const int max_digits10 =
+      MaxDigits10FromDigits(digits);
+  static inline constexpr const int min_exponent = 1 - kExponentBias;
+  static inline constexpr const int min_exponent10 =
+      MinExponent10FromMinExponent(min_exponent);
+  static inline constexpr const int max_exponent = 16;
+  static inline constexpr const int max_exponent10 =
+      MaxExponent10FromMaxExponentAndDigits(max_exponent, digits);
+  // NOLINTEND
+
+  static constexpr float8_e6m2fnu min() {
+    return float8_e6m2fnu::FromRep(0x00);
+  }
+  static constexpr float8_e6m2fnu lowest() {
+    return float8_e6m2fnu::FromRep(0x00);
+  }
+  static constexpr float8_e6m2fnu max() {
+    return float8_e6m2fnu::FromRep(0xFE);
+  }
+  // 0.25, the difference between 1.0 and the next representable value.
+  static constexpr float8_e6m2fnu epsilon() {
+    return float8_e6m2fnu::FromRep(0xB8);
+  }
+  // 0.5, the maximum error in ULPs for round-to-nearest.
+  static constexpr float8_e6m2fnu round_error() {
+    return float8_e6m2fnu::FromRep(0xBC);
+  }
+  static constexpr float8_e6m2fnu infinity() {
+    return float8_e6m2fnu::FromRep(0xFF);
+  }
+  static constexpr float8_e6m2fnu quiet_NaN() {
+    return float8_e6m2fnu::FromRep(0xFF);
+  }
+  static constexpr float8_e6m2fnu signaling_NaN() {
+    return float8_e6m2fnu::FromRep(0xFF);
+  }
+  static constexpr float8_e6m2fnu denorm_min() {
+    return float8_e6m2fnu::FromRep(0x00);
+  }
+};
+
 }  // namespace floatn_internal
 }  // namespace en_dtypes
 
@@ -740,6 +917,10 @@ struct numeric_limits<en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
 
 template <>
+struct numeric_limits<en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
+
+template <>
 struct numeric_limits<en_dtypes::floatn_internal::float6_e2m3>
     : public en_dtypes::floatn_internal::numeric_limits_float6_e2m3 {};
 
@@ -751,6 +932,15 @@ template <>
 struct numeric_limits<en_dtypes::floatn_internal::float8_e8m0>
     : public en_dtypes::floatn_internal::numeric_limits_float8_e8m0 {};
 
+template <>
+struct numeric_limits<en_dtypes::floatn_internal::float8_e6m2fnu>
+    : public en_dtypes::floatn_internal::numeric_limits_float8_e6m2fnu {};
+
+static_assert(
+    numeric_limits<en_dtypes::floatn_internal::float8_e6m2fnu>::round_error()
+            .rep() == 0xBC,
+    "float8_e6m2fnu round_error must be 0.5");
+
 // const
 template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float4_e2m1>
@@ -759,6 +949,10 @@ struct numeric_limits<const en_dtypes::floatn_internal::float4_e2m1>
 template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
+
+template <>
+struct numeric_limits<const en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
 
 template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float6_e2m3>
@@ -772,6 +966,10 @@ template <>
 struct numeric_limits<const en_dtypes::floatn_internal::float8_e8m0>
     : public en_dtypes::floatn_internal::numeric_limits_float8_e8m0 {};
 
+template <>
+struct numeric_limits<const en_dtypes::floatn_internal::float8_e6m2fnu>
+    : public en_dtypes::floatn_internal::numeric_limits_float8_e6m2fnu {};
+
 // volatile
 template <>
 struct numeric_limits<volatile en_dtypes::floatn_internal::float4_e2m1>
@@ -780,6 +978,10 @@ struct numeric_limits<volatile en_dtypes::floatn_internal::float4_e2m1>
 template <>
 struct numeric_limits<volatile en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
+
+template <>
+struct numeric_limits<volatile en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
 
 template <>
 struct numeric_limits<volatile en_dtypes::floatn_internal::float6_e2m3>
@@ -793,6 +995,10 @@ template <>
 struct numeric_limits<volatile en_dtypes::floatn_internal::float8_e8m0>
     : public en_dtypes::floatn_internal::numeric_limits_float8_e8m0 {};
 
+template <>
+struct numeric_limits<volatile en_dtypes::floatn_internal::float8_e6m2fnu>
+    : public en_dtypes::floatn_internal::numeric_limits_float8_e6m2fnu {};
+
 // const volatile
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float4_e2m1>
@@ -801,6 +1007,10 @@ struct numeric_limits<const volatile en_dtypes::floatn_internal::float4_e2m1>
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float4_e1m2>
     : public en_dtypes::floatn_internal::numeric_limits_float4_e1m2 {};
+
+template <>
+struct numeric_limits<const volatile en_dtypes::floatn_internal::hifloat4>
+    : public en_dtypes::floatn_internal::numeric_limits_hifloat4 {};
 
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float6_e2m3>
@@ -813,6 +1023,10 @@ struct numeric_limits<const volatile en_dtypes::floatn_internal::float6_e3m2>
 template <>
 struct numeric_limits<const volatile en_dtypes::floatn_internal::float8_e8m0>
     : public en_dtypes::floatn_internal::numeric_limits_float8_e8m0 {};
+
+template <>
+struct numeric_limits<const volatile en_dtypes::floatn_internal::float8_e6m2fnu>
+    : public en_dtypes::floatn_internal::numeric_limits_float8_e6m2fnu {};
 }  // namespace std
 
 namespace en_dtypes {
@@ -827,6 +1041,10 @@ constexpr inline float4_e1m2 abs(const float4_e1m2& a) {
   return float4_e1m2::FromRep(a.rep() & 0b0000'0'1'11);
 }
 
+constexpr inline hifloat4 abs(const hifloat4& a) {
+  return hifloat4::FromRep(a.rep() & 0b0000'0'1'11);
+}
+
 constexpr inline float6_e2m3 abs(const float6_e2m3& a) {
   return float6_e2m3::FromRep(a.rep() & 0b00'0'11'111);
 }
@@ -839,15 +1057,24 @@ constexpr inline float8_e8m0 abs(const float8_e8m0& a) {
   return float8_e8m0::FromRep(a.rep());
 }
 
+constexpr inline float8_e6m2fnu abs(const float8_e6m2fnu& a) {
+  return float8_e6m2fnu::FromRep(a.rep());
+}
+
 template <int N, typename FloatN>
 constexpr inline bool(isnan)(const floatn_base<N, FloatN>& a) {
-  // No NaN representation except float8_e8m0.
+  // No NaN representation except float8_e8m0 and float8_e6m2fnu.
   return false;
 }
 
 template <>
 constexpr inline bool(isnan)(const floatn_base<8, float8_e8m0>& a) {
   return a.rep() == std::numeric_limits<float8_e8m0>::quiet_NaN().rep();
+}
+
+template <>
+constexpr inline bool(isnan)(const floatn_base<8, float8_e6m2fnu>& a) {
+  return a.rep() == std::numeric_limits<float8_e6m2fnu>::quiet_NaN().rep();
 }
 
 template <int N, typename FloatN>
@@ -863,6 +1090,11 @@ constexpr inline bool(isfinite)(const floatn_base<N, FloatN>& a) {
 
 template <>
 constexpr inline bool(isfinite)(const floatn_base<8, float8_e8m0>& a) {
+  return !isnan(a.derived()) && !isinf(a.derived());
+}
+
+template <>
+constexpr inline bool(isfinite)(const floatn_base<8, float8_e6m2fnu>& a) {
   return !isnan(a.derived()) && !isinf(a.derived());
 }
 
@@ -937,6 +1169,9 @@ struct Traits<float4_e1m2> : public TraitsBase<float4_e1m2> {
 };
 
 template <>
+struct Traits<hifloat4> : public Traits<float4_e1m2> {};
+
+template <>
 struct Traits<float6_e2m3> : public TraitsBase<float6_e2m3> {
   using Base = TraitsBase<float6_e2m3>;
   static constexpr int kExponentBits = 2;
@@ -966,6 +1201,18 @@ struct Traits<float8_e8m0> : public TraitsBase<float8_e8m0> {
   static constexpr Base::BitsType kSignMask = Base::BitsType{0};
   static constexpr Base::BitsType kMantissaMask = Base::BitsType{0};
   static constexpr int kExponentBias = 127;
+};
+
+template <>
+struct Traits<float8_e6m2fnu> : public TraitsBase<float8_e6m2fnu> {
+  using Base = TraitsBase<float8_e6m2fnu>;
+  static constexpr int kExponentBits = 6;
+  static constexpr Base::BitsType kExponentMask =
+      ((Base::BitsType{1} << kExponentBits) - 1) << Base::kMantissaBits;
+  static constexpr Base::BitsType kSignMask = Base::BitsType{0};
+  static constexpr Base::BitsType kMantissaMask =
+      (Base::BitsType{1} << Base::kMantissaBits) - 1;
+  static constexpr int kExponentBias = 48;
 };
 
 template <typename Bits>
@@ -1364,6 +1611,98 @@ struct ConvertImpl<From, /*To=*/float8_e8m0, kSaturate, kTruncate,
   }
 };
 
+template <typename To, bool kSaturate, bool kTruncate>
+struct ConvertImpl</*From=*/float8_e6m2fnu, To, kSaturate, kTruncate,
+                   std::enable_if_t<!std::is_same_v<float8_e6m2fnu, To>>> {
+  static EIGEN_DEVICE_FUNC To run(float8_e6m2fnu from) {
+    if (Eigen::numext::isnan(from)) {
+      return Eigen::NumTraits<To>::quiet_NaN();
+    }
+
+    // Every finite encoding is a normal binary32 value. The binary32 biased
+    // exponent is the E6M2 exponent plus 79, and the mantissa shifts by 21.
+    const uint8_t from_bits = from.rep();
+    const uint32_t float_bits =
+        (static_cast<uint32_t>(from_bits >> 2) + 79) << 23 |
+        static_cast<uint32_t>(from_bits & 3) << 21;
+    const float float_v = Eigen::numext::bit_cast<float>(float_bits);
+    if constexpr (std::is_same_v<To, float>) {
+      return float_v;
+    } else {
+      return ConvertImpl<float, To, kSaturate, kTruncate>::run(float_v);
+    }
+  }
+};
+
+template <typename From, bool kSaturate, bool kTruncate>
+struct ConvertImpl<From, /*To=*/float8_e6m2fnu, kSaturate, kTruncate,
+                   std::enable_if_t<!std::is_same_v<From, float8_e6m2fnu>>> {
+  static EIGEN_DEVICE_FUNC float8_e6m2fnu run(From from) {
+    if (Eigen::numext::isinf(from) || Eigen::numext::isnan(from)) {
+      return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+    }
+
+    if constexpr (std::is_same_v<From, float>) {
+      // E6M2 is unsigned, has no zero, and rejects values below its minimum.
+      if (std::signbit(from) || from == 0.0f || from < 0x1p-48f) {
+        return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+      }
+
+      // All accepted binary32 inputs are normal. Retain the leading significand
+      // bit and two mantissa bits, rounding the remaining 21 bits to even.
+      const uint32_t bits = Eigen::numext::bit_cast<uint32_t>(from);
+      const uint32_t rounded_bits =
+          kTruncate ? bits : RoundBitsToNearestEven(bits, 21);
+      const uint32_t exponent = (rounded_bits >> 23) & 0xFF;
+      if (exponent < 79 || exponent > 142) {
+        return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+      }
+      const uint8_t rep = static_cast<uint8_t>(
+          ((exponent - 79) << 2) | ((rounded_bits >> 21) & 3));
+      // 0xFF is NaN, not the next value above the maximum finite encoding.
+      if (rep == 0xFF) {
+        return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+      }
+      return float8_e6m2fnu::FromRep(rep);
+    } else if constexpr (std::is_same_v<From, double>) {
+      if (std::signbit(from) || from == 0.0) {
+        return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+      }
+      const double abs_wide = std::fabs(from);
+      if (abs_wide < 0x1p-48 || abs_wide > 53248.0) {
+        return Eigen::NumTraits<float8_e6m2fnu>::quiet_NaN();
+      }
+
+      // Narrow to binary32 with round-to-odd, then round to E6M2. This keeps
+      // binary64 values on either side of an E6M2 midpoint distinguishable.
+      float abs_narrow = static_cast<float>(abs_wide);
+      const double abs_narrow_as_wide = static_cast<double>(abs_narrow);
+      uint32_t narrow_bits = Eigen::numext::bit_cast<uint32_t>(abs_narrow);
+      const bool keep_narrow = (abs_wide == abs_narrow_as_wide) ||
+                               (narrow_bits & 1);
+      const bool narrow_is_rd = abs_wide > abs_narrow_as_wide;
+      narrow_bits += keep_narrow ? 0 : narrow_is_rd ? 1 : -1;
+      abs_narrow = Eigen::numext::bit_cast<float>(narrow_bits);
+      return ConvertImpl<float, float8_e6m2fnu, kSaturate, kTruncate>::run(
+          abs_narrow);
+    } else if constexpr (std::is_same_v<From, long double> &&
+                         sizeof(From) == sizeof(double) &&
+                         std::numeric_limits<From>::digits ==
+                             std::numeric_limits<double>::digits) {
+      // When long double is binary64, reuse the binary64 round-to-odd path
+      // instead of collapsing midpoint-side information in an ordinary cast
+      // to binary32. True-wide long double is handled in ConvertFrom above.
+      return ConvertImpl<double, float8_e6m2fnu, kSaturate, kTruncate>::run(
+          static_cast<double>(from));
+    } else {
+      const float float_v =
+          ConvertImpl<From, float, kSaturate, kTruncate>::run(from);
+      return ConvertImpl<float, float8_e6m2fnu, kSaturate, kTruncate>::run(
+          float_v);
+    }
+  }
+};
+
 template <int N, typename Derived>
 template <typename To, bool kSaturate, bool kTruncate>
 EIGEN_DEVICE_FUNC To floatn_base<N, Derived>::ConvertTo(Derived from) {
@@ -1375,9 +1714,11 @@ EIGEN_DEVICE_FUNC To floatn_base<N, Derived>::ConvertTo(Derived from) {
 // Exported types.
 using float4_e2m1 = floatn_internal::float4_e2m1;
 using float4_e1m2 = floatn_internal::float4_e1m2;
+using hifloat4 = floatn_internal::hifloat4;
 using float6_e2m3 = floatn_internal::float6_e2m3;
 using float6_e3m2 = floatn_internal::float6_e3m2;
 using float8_e8m0 = floatn_internal::float8_e8m0;
+using float8_e6m2fnu = floatn_internal::float8_e6m2fnu;
 
 }  // namespace en_dtypes
 
@@ -1407,6 +1748,18 @@ bit_cast<en_dtypes::float4_e1m2, uint8_t>(const uint8_t& src) {
 template <>
 EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC uint8_t
 bit_cast<uint8_t, en_dtypes::float4_e1m2>(const en_dtypes::float4_e1m2& src) {
+  return src.rep();
+}
+
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC en_dtypes::hifloat4
+bit_cast<en_dtypes::hifloat4, uint8_t>(const uint8_t& src) {
+  return en_dtypes::hifloat4::FromRep(src);
+}
+
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC uint8_t
+bit_cast<uint8_t, en_dtypes::hifloat4>(const en_dtypes::hifloat4& src) {
   return src.rep();
 }
 
@@ -1446,6 +1799,19 @@ bit_cast<uint8_t, en_dtypes::float8_e8m0>(const en_dtypes::float8_e8m0& src) {
   return src.rep();
 }
 
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC en_dtypes::float8_e6m2fnu
+bit_cast<en_dtypes::float8_e6m2fnu, uint8_t>(const uint8_t& src) {
+  return en_dtypes::float8_e6m2fnu::FromRep(src);
+}
+
+template <>
+EIGEN_STRONG_INLINE EIGEN_DEVICE_FUNC uint8_t
+bit_cast<uint8_t, en_dtypes::float8_e6m2fnu>(
+    const en_dtypes::float8_e6m2fnu& src) {
+  return src.rep();
+}
+
 }  // namespace numext
 
 // Work-around for isinf/isnan/isfinite issue on aarch64.
@@ -1459,6 +1825,18 @@ EIGEN_DEVICE_FUNC inline bool isnan_impl<en_dtypes::float8_e8m0>(
 template <>
 EIGEN_DEVICE_FUNC inline bool isfinite_impl<en_dtypes::float8_e8m0>(
     const en_dtypes::float8_e8m0& x) {
+  return en_dtypes::floatn_internal::isfinite(x);
+}
+
+template <>
+EIGEN_DEVICE_FUNC inline bool isnan_impl<en_dtypes::float8_e6m2fnu>(
+    const en_dtypes::float8_e6m2fnu& x) {
+  return en_dtypes::floatn_internal::isnan(x);
+}
+
+template <>
+EIGEN_DEVICE_FUNC inline bool isfinite_impl<en_dtypes::float8_e6m2fnu>(
+    const en_dtypes::float8_e6m2fnu& x) {
   return en_dtypes::floatn_internal::isfinite(x);
 }
 

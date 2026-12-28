@@ -110,5 +110,27 @@ The referenced PyTorch source is distributed under its BSD 3-Clause license.
 The required copyright notices, conditions, and disclaimer are reproduced in
 LICENSE.pytorch.
 
+HiFloat4 NPU numerical algorithm reference
+------------------------------------------
+
+The HiFloat4 quantization and dequantization numerics were developed with
+reference to the official NPU numerical simulation:
+
+  Reference commit:
+    6d937b6fcf34f63b8fc563bd72e3aea0f44a46b4
+  Reference entry:
+    hifx4_npu/HiF4_NVFP4_v14f16.py::To_HiFX
+
+The referenced source is licensed under the Apache License, Version 2.0
+(Apache-2.0):
+
+  https://www.apache.org/licenses/LICENSE-2.0
+
+A copy of that license is included in LICENSE. The product implementation in
+en_dtypes/_hifloat4.py and the instrumented test reference in
+tests/hifloat4_reference.py were independently restructured from the algorithm;
+no upstream source file or function was copied verbatim. The pinned reference
+has no upstream NOTICE file, so no upstream NOTICE text is reproduced here.
+
 These notices describe provenance and modifications; they do not grant any
 rights beyond those provided by the applicable licenses.
