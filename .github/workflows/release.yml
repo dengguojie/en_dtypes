@@ -155,7 +155,7 @@ jobs:
 
   test_wheels:
     name: Test wheel (${{ matrix.arch }}, Python ${{ matrix.python }}, NumPy ${{ matrix.numpy }})
-    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-22.04-arm' || 'ubuntu-22.04' }}
     needs: build_wheels
     strategy:
       fail-fast: false
