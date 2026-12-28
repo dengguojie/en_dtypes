@@ -624,11 +624,17 @@ def _reference_for_axis(x, axis):
   return words, codes, output
 
 
-def _assert_quantize_parity(x, axis):
+def _assert_quantize_parity(x, axis, canonical_nan=False):
   values = np.asarray(x, dtype=np.float32)
   original = values.copy()
   expected_words, expected_codes, expected_output = _reference_for_axis(
       values, axis)
+  if canonical_nan:
+    # The raw scale stores only E6M2 NaN (0xFF), never an input NaN payload or
+    # sign. NumPy/platform arithmetic may produce different NaN words, while
+    # the public raw model requires positive canonical NaN output.
+    expected_output = np.where(np.isnan(expected_output), np.float32(np.nan),
+                               expected_output)
 
   scale, element = hifloat4_quantize(x, axis=axis)
   normalized_axis = axis % values.ndim
@@ -957,7 +963,7 @@ def test_quantize_nonfinite_matches_reference(value):
   values[0, 0] = value
   with warnings.catch_warnings():
     warnings.simplefilter("error")
-    _assert_quantize_parity(values, 0)
+    _assert_quantize_parity(values, 0, canonical_nan=True)
 
 
 @pytest.mark.parametrize("word", [0x7FC00000, 0xFFC00000,
@@ -969,7 +975,7 @@ def test_quantize_supported_nonfinite_raw_bits_match_official(word):
   original = raw.copy()
   with warnings.catch_warnings():
     warnings.simplefilter("error")
-    _, _, output = _assert_quantize_parity(values, 0)
+    _, _, output = _assert_quantize_parity(values, 0, canonical_nan=True)
   np.testing.assert_array_equal(
       output.view(np.uint32), np.full((64, 1), 0x7FC00000, dtype=np.uint32))
   np.testing.assert_array_equal(raw, original)
@@ -990,15 +996,14 @@ def test_quantize_rejects_unrepresentable_nan_payload_without_mutation(
     warnings.simplefilter("error")
     _, _, reference_output = reference_hifx4_axis0(values)
   output_words = reference_output.view(np.uint32)
-  # The active NaN payload is portable, but its propagation to other elements
-  # is platform-dependent: x86_64 canonicalizes them while AArch64 preserves
-  # the payload. The public API rejects the input because neither behavior can
-  # be represented by the raw E6M2-scale/S1P2-element model.
-  assert output_words[0, 0] == official_word
+  # Payload preservation, sign, and propagation vary across NumPy versions and
+  # architectures. Allow the official payload or either canonical NaN sign,
+  # while requiring NaN output throughout. The public API still rejects the
+  # input because no single raw E6M2-scale/S1P2-element behavior is portable.
   assert np.isnan(reference_output).all()
   assert np.all((output_words == official_word) |
-                (output_words == 0x7FC00000))
-  assert np.any(output_words == official_word)
+                (output_words == 0x7FC00000) |
+                (output_words == 0xFFC00000))
   with pytest.raises(ValueError, match="0x{:08X}".format(word)) as exc_info:
     hifloat4_quantize(values, axis=0)
   message = str(exc_info.value)
