@@ -200,12 +200,13 @@ jobs:
       - name: Install and test wheel (CPython 3.7 container)
         if: matrix.arch == 'aarch64' && matrix.python == '3.7'
         run: |
-          docker run --rm -v "${{ github.workspace }}:/workspace" -w /workspace \
+          docker run --rm -v "${{ github.workspace }}:/workspace:ro" -w /tmp \
             arm64v8/python:3.7-slim-bullseye bash -c '
+            cp -a /workspace/tests /tmp/tests &&
             python -m pip install "numpy==${{ matrix.numpy }}" pytest &&
-            python -m pip install --force-reinstall --no-deps dist/en_dtypes-*-cp37-cp37m-manylinux_*aarch64*.whl &&
+            python -m pip install --force-reinstall --no-deps /workspace/dist/en_dtypes-*-cp37-cp37m-manylinux_*aarch64*.whl &&
             python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)" &&
-            python -m pytest -q --import-mode=importlib tests
+            python -m pytest -q --import-mode=importlib /tmp/tests
           '
       - name: Install and test wheel outside the source tree
         if: matrix.arch != 'aarch64' || matrix.python != '3.7'
@@ -213,10 +214,12 @@ jobs:
         run: |
           cp_tag="cp$(python -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')"
           python -m venv /tmp/wheel-test
+          mkdir -p /tmp/en-dtypes-wheel-tests
+          cp -a "${{ github.workspace }}/tests" /tmp/en-dtypes-wheel-tests/
           /tmp/wheel-test/bin/python -m pip install "numpy==${{ matrix.numpy }}" pytest
           /tmp/wheel-test/bin/python -m pip install --force-reinstall --no-deps "${{ github.workspace }}/dist"/en_dtypes-*-"${cp_tag}"-"${cp_tag}"*-manylinux_*${{ matrix.arch }}*.whl
           /tmp/wheel-test/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
-          /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib "${{ github.workspace }}/tests"
+          /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib /tmp/en-dtypes-wheel-tests/tests
 
   build_next_wheels:
     name: Wheels (${{ matrix.arch }}, next)
@@ -289,15 +292,17 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-      - name: Install and test wheel outside the source tree
+      - name: Install and test next wheel outside the source tree
         working-directory: /tmp
         run: |
           cp_tag="cp$(python -c 'import sys; print(f"{sys.version_info[0]}{sys.version_info[1]}")')"
           python -m venv /tmp/wheel-test
+          mkdir -p /tmp/en-dtypes-wheel-tests
+          cp -a "${{ github.workspace }}/tests" /tmp/en-dtypes-wheel-tests/
           /tmp/wheel-test/bin/python -m pip install "numpy==${{ matrix.numpy }}" pytest
           /tmp/wheel-test/bin/python -m pip install --force-reinstall --no-deps "${{ github.workspace }}/dist"/en_dtypes-*-"${cp_tag}"-"${cp_tag}"-manylinux_*${{ matrix.arch }}*.whl
           /tmp/wheel-test/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
-          /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib "${{ github.workspace }}/tests"
+          /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib /tmp/en-dtypes-wheel-tests/tests
 
   publish:
     name: Publish to ${{ inputs.target }}
