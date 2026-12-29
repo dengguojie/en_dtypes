@@ -256,16 +256,23 @@ Real ToComponent(const From& value) {
   return static_cast<Real>(NarrowToFloat(value));
 }
 
-// Reads a NumPy scalar using the requested built-in dtype's C representation.
+// Reads a NumPy scalar through a normalized 0-d array of the requested dtype.
 template <typename C>
 bool ReadNumpyScalar(PyObject* arg, int numpy_type, C* output) {
   PyArray_Descr* descr = PyArray_DescrFromType(numpy_type);
   if (!descr) {
     return false;
   }
-  const int status = PyArray_CastScalarToCtype(arg, output, descr);
-  Py_DECREF(descr);
-  return status == 0;
+  // PyArray_FromScalar steals descr on every path and uses a real source array
+  // for custom scalar setitem calls.
+  PyArrayObject* array =
+      reinterpret_cast<PyArrayObject*>(PyArray_FromScalar(arg, descr));
+  if (array == nullptr) {
+    return false;
+  }
+  std::memcpy(output, PyArray_DATA(array), sizeof(C));
+  Py_DECREF(array);
+  return true;
 }
 
 template <typename T>

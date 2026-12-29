@@ -5,11 +5,15 @@
 ## [0.1.1] - 2026-12-29
 
 * Extend manylinux wheel coverage to CPython 3.7-3.14 on x86_64 and AArch64,
-  with 54 installed-wheel behavior jobs across supported NumPy versions.
+  with 58 installed-wheel behavior jobs across supported NumPy versions.
+* Build CPython 3.7/3.8 wheels against NumPy 1.21.6 and test CPython 3.8 with
+  NumPy 1.21.6 and 1.22.4 as well as newer supported versions.
 * Fix explicit all-Boolean mixed-logical signatures and casting resolution on
   legacy NumPy while preserving ordinary operations and reductions.
+* Preserve dtype reference ownership during NumPy scalar conversions.
 * Preserve zero-copy complex32 real/imag views for non-contiguous,
-  negative-stride, and byte-swapped arrays on legacy NumPy.
+  negative-stride, byte-swapped, external-buffer, and subclassed arrays.
+* Verify sdist tests from the archive and check the exact release manifest.
 
 ## [0.1.0] - 2026-12-28
 

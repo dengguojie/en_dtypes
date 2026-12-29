@@ -17,6 +17,7 @@ import importlib
 import math
 import operator
 import pickle
+import sys
 from decimal import Decimal
 from fractions import Fraction
 
@@ -114,6 +115,25 @@ def test_wide_conversions_do_not_double_round():
   assert x.astype(C)[0] == C(1, 1 + eps)
 
 
+def test_custom_scalar_conversions_preserve_dtype_refcounts():
+  C(ed.float8_e8m0(1))
+  double_dtype = np.dtype(np.float64)
+  before = sys.getrefcount(double_dtype)
+  for _ in range(8):
+    C(ed.float8_e8m0(1))
+  assert sys.getrefcount(double_dtype) == before
+
+  opaque = ed.hifloat4_scale(1)
+  with pytest.raises((TypeError, ValueError)):
+    C(opaque)
+  scale_dtype = np.dtype(ed.hifloat4_scale)
+  before = sys.getrefcount(scale_dtype)
+  for _ in range(8):
+    with pytest.raises((TypeError, ValueError)):
+      C(opaque)
+  assert sys.getrefcount(scale_dtype) == before
+
+
 def test_real_imag_native_strided_and_byteswapped():
   source = np.array([[1 + 2j, 3 + 4j], [5 + 6j, 7 + 8j]], dtype=C)
   for x in (source, source.T, source[::-1, ::-1], _swapped(source)):
@@ -124,6 +144,8 @@ def test_real_imag_native_strided_and_byteswapped():
         ed.real(x).astype(np.float32), x.astype(np.complex64).real)
     np.testing.assert_array_equal(
         ed.imag(x).astype(np.float32), x.astype(np.complex64).imag)
+    assert np.shares_memory(ed.real(x), x)
+    assert np.shares_memory(ed.imag(x), x)
 
 
 def test_real_imag_are_writable_views():
@@ -131,6 +153,51 @@ def test_real_imag_are_writable_views():
   ed.real(x)[...] = [5, 7]
   ed.imag(x)[...] = [6, 8]
   _assert_same_complex(x, [5 + 6j, 7 + 8j])
+
+
+def test_real_imag_external_noncontiguous_buffer():
+  raw = bytearray(20)
+  x = np.ndarray((2,), dtype=C, buffer=raw, offset=4, strides=(8,))
+  x[:] = [1 + 2j, 3 + 4j]
+  assert np.shares_memory(ed.real(x), x)
+  assert np.shares_memory(ed.imag(x), x)
+  np.testing.assert_array_equal(ed.real(x), [1, 3])
+  np.testing.assert_array_equal(ed.imag(x), [2, 4])
+  ed.imag(x)[...] = [6, 8]
+  _assert_same_complex(x, [1 + 6j, 3 + 8j])
+
+
+def test_real_imag_owning_noncontiguous_storage():
+  x = np.ndarray((2,), dtype=C, strides=(0,))
+  x[...] = 1 + 2j
+  assert ed.real(x).strides == (0,)
+  assert ed.imag(x).strides == (0,)
+  np.testing.assert_array_equal(ed.real(x), [1, 1])
+  np.testing.assert_array_equal(ed.imag(x), [2, 2])
+
+
+def test_real_imag_preserve_subclass_and_writeability():
+  class SubArray(np.ndarray):
+    pass
+
+  x = np.array([1 + 2j, 3 + 4j], dtype=C).view(SubArray)
+  assert type(ed.real(x)) is SubArray
+  assert type(ed.imag(x[::-1])) is SubArray
+
+  root = np.array([1 + 2j, 3 + 4j], dtype=C)
+  x = root[:]
+  root.flags.writeable = False
+  assert x.flags.writeable
+  assert ed.real(x).flags.writeable
+  assert ed.imag(x).flags.writeable
+  ed.real(x)[...] = [5, 7]
+  _assert_same_complex(x, [5 + 2j, 7 + 4j])
+
+  x.flags.writeable = False
+  assert not ed.real(x).flags.writeable
+  assert not ed.imag(x).flags.writeable
+  with pytest.raises(ValueError):
+    ed.imag(x)[...] = 0
 
 
 @pytest.mark.parametrize("dtype", [

@@ -47,7 +47,8 @@ pyink-use-majority-quotes = true
 
 [build-system]
 requires = [
-    "numpy>=1.20",
+    "numpy==1.21.6; python_version<'3.9'",
+    "numpy>=1.20; python_version>='3.9'",
     "setuptools>=67",
 ]
 build-backend = "setuptools.build_meta"

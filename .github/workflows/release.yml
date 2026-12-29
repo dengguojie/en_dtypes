@@ -72,7 +72,8 @@ jobs:
           import tarfile
           required_tests = subprocess.check_output(
               ["git", "-C", "${{ github.workspace }}", "ls-files",
-               "tests/test_*.py", "tests/hifloat4_reference.py"],
+               "tests/test_*.py", "tests/__init__.py",
+               "tests/hifloat4_reference.py"],
               text=True).splitlines()
           assert "tests/hifloat4_reference.py" in required_tests
           required_paths = [
@@ -94,8 +95,21 @@ jobs:
           python -m venv /tmp/sdist-check
           /tmp/sdist-check/bin/python -m pip install "${{ github.workspace }}"/dist/en_dtypes-*.tar.gz
           /tmp/sdist-check/bin/python -m pip install "numpy==2.4.6" pytest
-          /tmp/sdist-check/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
-          /tmp/sdist-check/bin/python -m pytest -q --import-mode=importlib "${{ github.workspace }}/tests"
+          /tmp/sdist-check/bin/python -c "import en_dtypes; path = en_dtypes._en_dtypes_ext.__file__; assert path.startswith('/tmp/sdist-check/'); print(path)"
+          sdist_root="$(python - <<'PY'
+          import glob
+          import tarfile
+          paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.tar.gz")
+          assert len(paths) == 1, paths
+          with tarfile.open(paths[0], "r:gz") as archive:
+              root = archive.getnames()[0].split("/", 1)[0]
+              archive.extractall("/tmp/en-dtypes-sdist-tests")
+          print(f"/tmp/en-dtypes-sdist-tests/{root}")
+          PY
+          )"
+          mkdir -p /tmp/en-dtypes-sdist-installed-tests
+          cp -a "$sdist_root/tests" /tmp/en-dtypes-sdist-installed-tests/
+          PYTHONPATH=/tmp/en-dtypes-sdist-installed-tests /tmp/sdist-check/bin/python -m pytest -q --import-mode=importlib /tmp/en-dtypes-sdist-installed-tests/tests
       - uses: actions/upload-artifact@v4
         with:
           name: sdist
@@ -181,6 +195,10 @@ jobs:
         include:
           - {arch: x86_64, python: "3.7", numpy: "1.21.6"}
           - {arch: aarch64, python: "3.7", numpy: "1.21.6"}
+          - {arch: x86_64, python: "3.8", numpy: "1.21.6"}
+          - {arch: aarch64, python: "3.8", numpy: "1.21.6"}
+          - {arch: x86_64, python: "3.8", numpy: "1.22.4"}
+          - {arch: aarch64, python: "3.8", numpy: "1.22.4"}
           - {arch: x86_64, python: "3.8", numpy: "1.24.4"}
           - {arch: aarch64, python: "3.8", numpy: "1.24.4"}
           - {arch: x86_64, python: "3.11", numpy: "1.25.2"}
@@ -308,7 +326,9 @@ jobs:
     name: Publish to ${{ inputs.target }}
     runs-on: ubuntu-24.04
     needs: [build_sdist, test_wheels, test_next_wheels]
-    if: github.event_name == 'workflow_dispatch' && inputs.publish == true
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish == true &&
+      (inputs.target == 'testpypi' || github.ref == 'refs/heads/main')
     environment: production
     permissions:
       contents: read
@@ -345,12 +365,33 @@ jobs:
           path: dist
           merge-multiple: true
       - name: Check artifacts
+        env:
+          EXPECTED_VERSION: ${{ inputs.version }}
         run: |
+          python - <<'PY'
+          import glob
+          import os
+          version = os.environ["EXPECTED_VERSION"]
+          expected = {f"en_dtypes-{version}.tar.gz"}
+          for arch in ("x86_64", "aarch64"):
+              for python in ("3.7", "3.8", "3.9", "3.10", "3.11", "3.12", "3.13", "3.14"):
+                  tag = "cp" + python.replace(".", "")
+                  abi = tag + "m" if python == "3.7" else tag
+                  expected.add(
+                      f"en_dtypes-{version}-{tag}-{abi}-manylinux_2_27_{arch}."
+                      f"manylinux_2_28_{arch}.whl")
+          actual = {os.path.basename(path) for path in glob.glob("dist/*")}
+          assert actual == expected, {
+              "missing": sorted(expected - actual),
+              "unexpected": sorted(actual - expected),
+          }
+          print(f"Verified the exact release manifest: {len(actual)} files")
+          PY
           python -m pip install twine
           python -m twine check dist/*
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}
           packages-dir: dist/
-          skip-existing: true
+          skip-existing: ${{ inputs.target == 'testpypi' }}
           verbose: true

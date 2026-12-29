@@ -457,9 +457,8 @@ def test_logical_bool_casting_signatures_and_layouts(dtype, op, casting):
             # NumPy may reject custom-to-bool conversion under `no` on some
             # versions. Newer resolvers may allow the exact descriptor path.
             continue
-          _check_logical_bool_result(actual, expected, detail)
-          continue
-        actual = op(left, right, **kwargs)
+        else:
+          actual = op(left, right, **kwargs)
         _check_logical_bool_result(actual, expected, detail)
 
         if form != "strided":
@@ -735,18 +734,18 @@ def test_logical_mixed_explicit_signature_and_outer_unchanged(dtype, op):
     left, right = ((custom, other) if order == "custom-left" else
                    (other, custom))
     expected = op(left.astype(bool), right.astype(bool))
-    if not hasattr(op, "_resolve_dtypes_and_context"):
-      continue
-    resolved = op._resolve_dtypes_and_context(
-        (left.dtype, right.dtype, None))[0]
-    assert resolved == (np.dtype(bool), np.dtype(bool), np.dtype(bool))
-    numeric = np.array([0, 1], dtype=np.int16)
-    numeric_left, numeric_right = ((custom, numeric) if order == "custom-left"
-                                   else (numeric, custom))
-    resolved = op._resolve_dtypes_and_context(
-        (numeric_left.dtype, numeric_right.dtype, None))[0]
-    assert resolved == (
-        numeric_left.dtype, numeric_right.dtype, np.dtype(bool))
+    if hasattr(op, "_resolve_dtypes_and_context"):
+      resolved = op._resolve_dtypes_and_context(
+          (left.dtype, right.dtype, None))[0]
+      assert resolved == (np.dtype(bool), np.dtype(bool), np.dtype(bool))
+      numeric = np.array([0, 1], dtype=np.int16)
+      numeric_left, numeric_right = ((custom, numeric)
+                                     if order == "custom-left" else
+                                     (numeric, custom))
+      resolved = op._resolve_dtypes_and_context(
+          (numeric_left.dtype, numeric_right.dtype, None))[0]
+      assert resolved == (
+          numeric_left.dtype, numeric_right.dtype, np.dtype(bool))
     signature = (np.bool_, np.bool_, np.bool_)
     for kwargs in ({}, {"dtype": np.bool_}, {"signature": signature}):
       actual = op(left, right, **kwargs)
