@@ -450,15 +450,12 @@ def test_logical_bool_casting_signatures_and_layouts(dtype, op, casting):
                        (other, custom))
         detail = (f"{op.__name__} {dtype.__name__} {form} {resolution} "
                   f"{casting} {order}")
-        if casting == "no":
-          try:
-            actual = op(left, right, **kwargs)
-          except np.core._exceptions.UFuncTypeError:
-            # NumPy may reject custom-to-bool conversion under `no` on some
-            # versions. Newer resolvers may allow the exact descriptor path.
-            continue
-        else:
-          actual = op(left, right, **kwargs)
+        if (casting == "no" and
+            np.lib.NumpyVersion(np.__version__) < "1.22.0"):
+          with pytest.raises(np.core._exceptions.UFuncTypeError):
+            op(left, right, **kwargs)
+          continue
+        actual = op(left, right, **kwargs)
         _check_logical_bool_result(actual, expected, detail)
 
         if form != "strided":
@@ -862,19 +859,12 @@ def test_explicit_boolean_does_not_broaden_string_or_void(dtype, op,
 
 @pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
 @pytest.mark.parametrize("op", E8M0_LOGICAL_OPERATIONS)
-def test_explicit_boolean_opaque_scale_has_native_truth_semantics(dtype, op):
+def test_explicit_boolean_rejects_opaque_scale(dtype, op):
   custom = np.array([0x00], dtype=np.uint8).view(dtype)
   other = np.zeros((), dtype=en.hifloat4_scale)
   for left, right in ((custom, other), (other, custom)):
-    try:
-      actual = op(left, right, dtype=np.bool_)
-    except TypeError:
-      # Legacy NumPy loop resolution may reject opaque metadata. Newer NumPy
-      # may instead use its raw-word nonzero hook; both behaviors are valid.
-      continue
-    expected = op(left.astype(bool), right.astype(bool), dtype=np.bool_)
-    assert actual.dtype == np.dtype(bool)
-    np.testing.assert_array_equal(actual, expected)
+    with pytest.raises(TypeError):
+      op(left, right, dtype=np.bool_)
 
 
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)

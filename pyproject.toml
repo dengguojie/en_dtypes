@@ -58,5 +58,4 @@ packages = ["en_dtypes"]
 include-package-data = false
 
 [tool.setuptools.package-data]
-en_dtypes = ["py.typed"]
-"en_dtypes.include" = ["*.h"]
+en_dtypes = ["py.typed", "include/*.h"]

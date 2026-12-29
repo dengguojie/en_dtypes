@@ -256,6 +256,13 @@ buffer, promotion, and high-level APIs may still require an explicit cast to
 `complex64` or `complex128`. `bcomplex32` and DLPack registration are not
 included.
 
+## C++ headers
+
+Wheels include C++ headers under `en_dtypes/include`. These headers are not
+standalone: C++ integrations must also provide the Eigen headers at compile
+time. Add your Eigen installation's include directory to the compiler include
+path; the source tree uses `third_party/eigen`.
+
 ## License
 
 The `en_dtypes` source code is licensed under the Apache 2.0 license (see [LICENSE](LICENSE)). Pre-compiled wheels are built with the [EIGEN](https://eigen.tuxfamily.org/) project, which is released under the MPL 2.0 license (see [LICENSE.eigen](LICENSE.eigen)). The `complex32` implementation and the existing floating-point dtype infrastructure are derived in part from [ml_dtypes](https://github.com/jax-ml/ml_dtypes), which is released under the Apache 2.0 license. The E8M0 FP32 conversion behavior is adapted from [PyTorch](https://github.com/pytorch/pytorch), under its BSD 3-Clause license (see [LICENSE.pytorch](LICENSE.pytorch)). See [NOTICE](NOTICE) for the upstream commits, copyright notices, and modification summaries.

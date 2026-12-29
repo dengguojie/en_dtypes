@@ -22,7 +22,7 @@ permissions:
 
 concurrency:
   group: release-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   test:
@@ -77,7 +77,8 @@ jobs:
               text=True).splitlines()
           assert "tests/hifloat4_reference.py" in required_tests
           required_paths = [
-              "LICENSE", "LICENSE.eigen", "LICENSE.pytorch", "NOTICE",
+              "CHANGELOG.md", "LICENSE", "LICENSE.eigen", "LICENSE.pytorch",
+              "NOTICE",
           ] + required_tests
           paths = glob.glob("${{ github.workspace }}/dist/en_dtypes-*.tar.gz")
           assert paths, "No sdist artifacts found"
@@ -322,17 +323,10 @@ jobs:
           /tmp/wheel-test/bin/python -c "import en_dtypes; print(en_dtypes._en_dtypes_ext.__file__)"
           PYTHONPATH="/tmp/en-dtypes-wheel-tests" /tmp/wheel-test/bin/python -m pytest -q --import-mode=importlib /tmp/en-dtypes-wheel-tests/tests
 
-  publish:
-    name: Publish to ${{ inputs.target }}
+  verify_release:
+    name: Verify release artifacts
     runs-on: ubuntu-24.04
     needs: [build_sdist, test_wheels, test_next_wheels]
-    if: >-
-      github.event_name == 'workflow_dispatch' && inputs.publish == true &&
-      (inputs.target == 'testpypi' || github.ref == 'refs/heads/main')
-    environment: production
-    permissions:
-      contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@v4
         with:
@@ -371,6 +365,7 @@ jobs:
           python - <<'PY'
           import glob
           import os
+          import zipfile
           version = os.environ["EXPECTED_VERSION"]
           expected = {f"en_dtypes-{version}.tar.gz"}
           for arch in ("x86_64", "aarch64"):
@@ -385,10 +380,39 @@ jobs:
               "missing": sorted(expected - actual),
               "unexpected": sorted(actual - expected),
           }
+          headers = {
+              "en_dtypes/include/common_inc.h",
+              "en_dtypes/include/complex_types.h",
+              "en_dtypes/include/floatn.h",
+              "en_dtypes/include/hifloat.h",
+          }
+          for path in glob.glob("dist/*.whl"):
+              with zipfile.ZipFile(path) as archive:
+                  missing = headers - set(archive.namelist())
+              assert not missing, (path, sorted(missing))
           print(f"Verified the exact release manifest: {len(actual)} files")
+          print("Verified public headers in every wheel")
           PY
           python -m pip install twine
           python -m twine check dist/*
+
+  publish:
+    name: Publish to ${{ inputs.target }}
+    runs-on: ubuntu-24.04
+    needs: verify_release
+    if: >-
+      github.event_name == 'workflow_dispatch' && inputs.publish == true &&
+      (inputs.target == 'testpypi' || github.ref == 'refs/heads/main')
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: "*"
+          path: dist
+          merge-multiple: true
       - uses: pypa/gh-action-pypi-publish@release/v1
         with:
           repository-url: ${{ inputs.target == 'testpypi' && 'https://test.pypi.org/legacy/' || 'https://upload.pypi.org/legacy/' }}

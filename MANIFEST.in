@@ -1,3 +1,4 @@
+include CHANGELOG.md
 recursive-include en_dtypes *.h
 include tests/__init__.py
 include tests/hifloat4_reference.py

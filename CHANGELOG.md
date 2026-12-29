@@ -14,6 +14,7 @@
 * Preserve zero-copy complex32 real/imag views for non-contiguous,
   negative-stride, byte-swapped, external-buffer, and subclassed arrays.
 * Verify sdist tests from the archive and check the exact release manifest.
+* Include the public C++ headers in every wheel package.
 
 ## [0.1.0] - 2026-12-28
 
