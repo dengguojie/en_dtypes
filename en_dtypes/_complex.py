@@ -26,7 +26,19 @@ def _complex32_component_view(x, index):
   component_dtype = np.dtype(np.float16)
   if x.dtype.byteorder in ("<", ">"):
     component_dtype = component_dtype.newbyteorder(x.dtype.byteorder)
-  return x[..., None].view(np.uint8).view(component_dtype)[..., index]
+  # Older NumPy cannot reinterpret non-contiguous custom dtypes directly.
+  # Address the underlying storage explicitly to preserve arbitrary views.
+  base = x
+  offset = index * component_dtype.itemsize if x.size else 0
+  while isinstance(base.base, np.ndarray):
+    parent = base.base
+    offset += (base.__array_interface__["data"][0] -
+               parent.__array_interface__["data"][0])
+    base = parent
+  result = np.ndarray(x.shape, dtype=component_dtype, buffer=base,
+                      offset=offset, strides=x.strides)
+  result.flags.writeable = x.flags.writeable
+  return result
 
 
 def real(x):

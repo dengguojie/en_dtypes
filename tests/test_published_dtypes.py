@@ -773,7 +773,8 @@ class _TruthOnlyObject:
     raise AssertionError("object must not be numerically coerced")
 
 
-def _check_object_logical(op, custom, other, order, explicit_form):
+def _check_object_logical(op, custom, other, order, explicit_form,
+                          casting=None):
   left, right = ((custom, other) if order == "custom-left" else
                  (other, custom))
   left_truth = left.astype(bool)
@@ -790,6 +791,8 @@ def _check_object_logical(op, custom, other, order, explicit_form):
   else:
     kwargs = ({"dtype": np.bool_} if explicit_form == "dtype" else
               {"signature": (None, None, np.bool_)})
+    if casting is not None:
+      kwargs["casting"] = casting
     expected = op(left_truth, right_truth)
     actual = op(left, right, **kwargs)
     assert np.asarray(actual).dtype == np.dtype(bool)
@@ -832,7 +835,12 @@ def test_shaped_object_and_native_explicit_boolean_controls(dtype, op):
   zero_dim = np.asarray(Fraction(1, 2), dtype=object)
   for order in ("custom-left", "custom-right"):
     for explicit_form in ("default", "dtype", "signature"):
-      _check_object_logical(op, native, zero_dim, order, explicit_form)
+      # NumPy 1.x rejects native numeric/object to bool under the default
+      # same_kind rule. Use its explicit truth-cast form for this control.
+      casting = ("unsafe" if np.__version__.startswith("1.") and
+                 explicit_form != "default" else None)
+      _check_object_logical(
+          op, native, zero_dim, order, explicit_form, casting=casting)
 
 
 @pytest.mark.parametrize("dtype", LOGICAL_REDUCTION_DTYPES)
