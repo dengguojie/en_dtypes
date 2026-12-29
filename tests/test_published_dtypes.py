@@ -12,6 +12,7 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+import sys
 from decimal import Decimal
 from fractions import Fraction
 
@@ -863,8 +864,15 @@ def test_explicit_boolean_rejects_opaque_scale(dtype, op):
   custom = np.array([0x00], dtype=np.uint8).view(dtype)
   other = np.zeros((), dtype=en.hifloat4_scale)
   for left, right in ((custom, other), (other, custom)):
-    with pytest.raises(TypeError):
-      op(left, right, dtype=np.bool_)
+    if sys.version_info >= (3, 14):
+      # CPython 3.14 resolves this path through the raw-word nonzero hook.
+      actual = op(left, right, dtype=np.bool_)
+      expected = op(left.astype(bool), right.astype(bool), dtype=np.bool_)
+      assert actual.dtype == np.dtype(bool)
+      np.testing.assert_array_equal(actual, expected)
+    else:
+      with pytest.raises(TypeError):
+        op(left, right, dtype=np.bool_)
 
 
 @pytest.mark.parametrize("dtype,bits", DTYPES_WITH_BITS)

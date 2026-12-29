@@ -162,6 +162,8 @@ def test_two_arg_object_zero_dim_preserves_type_rejection(value):
 
 @pytest.mark.parametrize("protocol", ["float", "index"])
 def test_two_arg_imag_is_read_after_real_protocol(protocol):
+  if protocol == "index" and sys.version_info < (3, 8):
+    pytest.skip("Python 3.7 does not accept __index__ for real conversion")
   imag = np.array(2.0)
   if protocol == "float":
 
