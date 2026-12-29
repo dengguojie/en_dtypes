@@ -21,7 +21,7 @@ See below for specifications of these number formats.
 
 ## Installation
 
-The `en_dtypes` package is tested with Python versions 3.7-3.12, and can be installed with the following command:
+The `en_dtypes` package is tested with Python versions 3.7-3.14, and can be installed with the following command:
 ```
 pip3 install en-dtypes
 ```
