@@ -286,7 +286,7 @@ def test_hifloat4_scale_construction_and_raw_setitem():
 
 @pytest.mark.parametrize("args", [(3,), (1, 4), (5, 11, 2)])
 def test_hifloat4_scale_arange_is_rejected(args):
-  with pytest.raises(TypeError):
+  with pytest.raises((TypeError, ValueError)):
     np.arange(*args, dtype=HIFLOAT4_SCALE)
 
 

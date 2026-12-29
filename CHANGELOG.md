@@ -2,6 +2,20 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-29
+
+* Extend manylinux wheel coverage to CPython 3.7-3.14 on x86_64 and AArch64,
+  with 58 installed-wheel behavior jobs across supported NumPy versions.
+* Build CPython 3.7/3.8 wheels against NumPy 1.21.6 and test CPython 3.8 with
+  NumPy 1.21.6 and 1.22.4 as well as newer supported versions.
+* Fix explicit all-Boolean mixed-logical signatures and casting resolution on
+  legacy NumPy while preserving ordinary operations and reductions.
+* Preserve dtype reference ownership during NumPy scalar conversions.
+* Preserve zero-copy complex32 real/imag views for non-contiguous,
+  negative-stride, byte-swapped, external-buffer, and subclassed arrays.
+* Verify sdist tests from the archive and check the exact release manifest.
+* Include the public C++ headers in every wheel package.
+
 ## [0.1.0] - 2026-12-28
 
 * Add `complex32`, a 4-byte complex dtype with two IEEE `float16` components.
@@ -38,7 +52,8 @@
 * First available release.
 * Support MX floating point types: `float4_e2m1`,  `float4_e1m2`, `float6_e2m3`, `float6_e3m2`, `float8_e8m0`.
 
-[Unreleased]: https://github.com/dengguojie/en_dtypes/compare/v0.1.0...HEAD
+[Unreleased]: https://github.com/dengguojie/en_dtypes/compare/v0.1.1...HEAD
+[0.1.1]: https://github.com/dengguojie/en_dtypes/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/dengguojie/en_dtypes/compare/v0.0.4...v0.1.0
 [0.0.4]: https://github.com/dengguojie/en_dtypes/compare/v0.0.3...v0.0.4
 [0.0.3]: https://github.com/dengguojie/en_dtypes/compare/v0.0.2...v0.0.3

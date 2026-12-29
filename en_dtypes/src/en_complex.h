@@ -256,21 +256,29 @@ Real ToComponent(const From& value) {
   return static_cast<Real>(NarrowToFloat(value));
 }
 
-// Reads a NumPy scalar using the requested built-in dtype's setitem function.
+// Reads a NumPy scalar through a normalized 0-d array of the requested dtype.
 template <typename C>
 bool ReadNumpyScalar(PyObject* arg, int numpy_type, C* output) {
+  if (PyArray_IsScalar(arg, Datetime) || PyArray_IsScalar(arg, Timedelta)) {
+    PyErr_SetString(PyExc_TypeError,
+                    "datetime64 and timedelta64 scalars cannot be converted "
+                    "to complex32");
+    return false;
+  }
   PyArray_Descr* descr = PyArray_DescrFromType(numpy_type);
   if (!descr) {
     return false;
   }
-#if NPY_ABI_VERSION < 0x02000000
-  PyArray_ArrFuncs* funcs = descr->f;
-#else
-  PyArray_ArrFuncs* funcs = PyDataType_GetArrFuncs(descr);
-#endif
-  const int status = funcs->setitem(arg, output, nullptr);
-  Py_DECREF(descr);
-  return status >= 0;
+  // PyArray_FromScalar steals descr on every path and uses a real source array
+  // for custom scalar setitem calls.
+  PyArrayObject* array =
+      reinterpret_cast<PyArrayObject*>(PyArray_FromScalar(arg, descr));
+  if (array == nullptr) {
+    return false;
+  }
+  std::memcpy(output, PyArray_DATA(array), sizeof(C));
+  Py_DECREF(array);
+  return true;
 }
 
 template <typename T>
@@ -359,21 +367,18 @@ bool CastToReal(PyObject* arg, typename T::value_type* output) {
     return true;
   }
   if (PyArray_IsZeroDim(arg)) {
-    Safe_PyObjectPtr converted;
     PyArrayObject* array = reinterpret_cast<PyArrayObject*>(arg);
-    if (PyArray_TYPE(array) != TypeDescriptor<Real>::Dtype()) {
-      converted = make_safe(PyArray_Cast(array, TypeDescriptor<Real>::Dtype()));
-      if (!converted) {
-        return false;
-      }
-      array = reinterpret_cast<PyArrayObject*>(converted.get());
+    Safe_PyObjectPtr scalar =
+        make_safe(PyArray_ToScalar(PyArray_DATA(array), array));
+    if (!scalar) {
+      return false;
     }
-    std::memcpy(output, PyArray_DATA(array), sizeof(Real));
-    if (!PyDataType_ISNOTSWAPPED(PyArray_DESCR(array))) {
-      char* bytes = reinterpret_cast<char*>(output);
-      std::swap(bytes[0], bytes[1]);
+    if (Py_EnterRecursiveCall(" while converting a 0-d array to complex32")) {
+      return false;
     }
-    return true;
+    const bool result = CastToReal<T>(scalar.get(), output);
+    Py_LeaveRecursiveCall();
+    return result;
   }
   const double value = PyFloat_AsDouble(arg);
   if (PyErr_Occurred()) {
@@ -445,7 +450,12 @@ bool CastToEnComplex(PyObject* arg, T* output) {
     if (!scalar) {
       return false;
     }
-    return CastToEnComplex<T>(scalar.get(), output);
+    if (Py_EnterRecursiveCall(" while converting a 0-d array to complex32")) {
+      return false;
+    }
+    const bool result = CastToEnComplex<T>(scalar.get(), output);
+    Py_LeaveRecursiveCall();
+    return result;
   }
   if (PyArray_IsScalar(arg, CLongDouble)) {
     std::complex<long double> value;
@@ -753,15 +763,8 @@ PyObject* PyEnComplex_New(PyTypeObject* type, PyObject* args, PyObject* kwds) {
     if (PyErr_Occurred()) {
       return nullptr;
     }
-    // Preserve support for objects implementing the real-number protocol.
-    Safe_PyObjectPtr complex_value =
-        make_safe(PyComplex_Type.tp_new(&PyComplex_Type, args, kwds));
-    if (!complex_value) {
-      return nullptr;
-    }
-    if (CastToEnComplex<T>(complex_value.get(), &value)) {
-      return PyEnComplex_FromT<T>(value).release();
-    }
+    PyErr_SetString(PyExc_TypeError,
+                    "complex32() arguments must be real numbers");
     return nullptr;
   }
   if (size != 1) {

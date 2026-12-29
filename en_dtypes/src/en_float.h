@@ -758,8 +758,8 @@ bool RegisterFloatCasts() {
 // exact input descriptors for the supported mixed signatures so truth is
 // evaluated without that narrowing. This also avoids the explicit dtype=bool
 // resolver stopping at the first incompatible user loop. Other ordinary
-// operand/signature forms delegate unchanged; bool/custom and output-only
-// object calls have the narrowly scoped all-Boolean paths below.
+// operand/signature forms delegate unchanged; bool/custom, output-only object,
+// and explicit all-Boolean calls have narrowly scoped paths below.
 inline bool IsExactMixedLogicalBuiltin(int type_num) {
   switch (type_num) {
     case NPY_BOOL:
@@ -818,6 +818,21 @@ inline bool CanUseExactMixedLogicalLoop(PyObject* type_tup) {
          reinterpret_cast<PyArray_Descr*>(output)->type_num == NPY_BOOL;
 }
 
+inline bool IsBooleanLogicalSignature(PyObject* type_tup) {
+  if (type_tup == nullptr || !PyTuple_CheckExact(type_tup) ||
+      PyTuple_GET_SIZE(type_tup) != 3) {
+    return false;
+  }
+  for (int i = 0; i < 3; ++i) {
+    PyObject* dtype = PyTuple_GET_ITEM(type_tup, i);
+    if (!PyArray_DescrCheck(dtype) ||
+        reinterpret_cast<PyArray_Descr*>(dtype)->type_num != NPY_BOOL) {
+      return false;
+    }
+  }
+  return true;
+}
+
 inline bool HasNativeBoolCustomLogicalLoop(PyArrayObject** operands) {
   if (operands[0] == nullptr || operands[1] == nullptr) {
     return false;
@@ -830,7 +845,8 @@ inline bool HasNativeBoolCustomLogicalLoop(PyArrayObject** operands) {
 
 inline bool CanUseNativeBoolCustomLogicalLoop(PyArrayObject** operands,
                                               PyObject* type_tup) {
-  if (CanUseExactMixedLogicalLoop(type_tup)) {
+  if (CanUseExactMixedLogicalLoop(type_tup) ||
+      IsBooleanLogicalSignature(type_tup)) {
     return true;
   }
   if (!PyTuple_CheckExact(type_tup) || PyTuple_GET_SIZE(type_tup) != 3) {
@@ -857,7 +873,9 @@ inline bool CanUseNativeBoolCustomLogicalLoop(PyArrayObject** operands,
 
 inline bool HasOutputOnlyObjectLogicalLoop(PyArrayObject** operands,
                                            PyObject* type_tup) {
-  if (type_tup == nullptr || !CanUseExactMixedLogicalLoop(type_tup) ||
+  if (type_tup == nullptr ||
+      (!CanUseExactMixedLogicalLoop(type_tup) &&
+       !IsBooleanLogicalSignature(type_tup)) ||
       operands[0] == nullptr || operands[1] == nullptr) {
     return false;
   }
@@ -880,7 +898,9 @@ inline int ResolveWithBooleanLogicalLoop(
   if (!bool_type_tup) {
     return -1;
   }
-  return original(ufunc, casting, operands, bool_type_tup.get(), out_dtypes);
+  return original(ufunc,
+                  casting == NPY_NO_CASTING ? casting : NPY_UNSAFE_CASTING,
+                  operands, bool_type_tup.get(), out_dtypes);
 }
 
 inline int ResolveExactMixedLogicalLoop(
@@ -898,6 +918,11 @@ inline int ResolveExactMixedLogicalLoop(
                                          original);
   }
   if (HasOutputOnlyObjectLogicalLoop(operands, type_tup)) {
+    return ResolveWithBooleanLogicalLoop(ufunc, casting, operands, out_dtypes,
+                                         original);
+  }
+  if (HasExactMixedLogicalLoop(operands) &&
+      IsBooleanLogicalSignature(type_tup)) {
     return ResolveWithBooleanLogicalLoop(ufunc, casting, operands, out_dtypes,
                                          original);
   }

@@ -17,6 +17,8 @@ import importlib
 import math
 import operator
 import pickle
+import subprocess
+import sys
 from decimal import Decimal
 from fractions import Fraction
 
@@ -104,6 +106,99 @@ def test_constructor_large_python_int():
     C(2**1024)
 
 
+@pytest.mark.parametrize("value", [
+    np.datetime64("2020-01-02"),
+    np.datetime64("NaT"),
+    np.timedelta64(5, "D"),
+    np.timedelta64("NaT"),
+])
+def test_temporal_scalars_are_rejected_consistently(value):
+  with pytest.raises(TypeError):
+    C(value)
+  with pytest.raises(TypeError):
+    C(value, 0)
+  with pytest.raises(TypeError):
+    C(0, value)
+  with pytest.raises(TypeError):
+    C(np.asarray(value))
+  with pytest.raises(TypeError):
+    np.array(value, dtype=C)
+
+
+@pytest.mark.parametrize("statement", [
+    "ed.complex32(x)",
+    "ed.complex32(x, 0)",
+])
+def test_self_referential_object_zero_dim_constructor_raises_recursion_error(
+    statement):
+  script = (
+      "import numpy as np\n"
+      "import en_dtypes as ed\n"
+      "x = np.empty((), dtype=object)\n"
+      "x[()] = x\n" + statement + "\n")
+  completed = subprocess.run(
+      [sys.executable, "-c", script], capture_output=True, text=True,
+      timeout=20)
+  assert completed.returncode != 0
+  assert "RecursionError" in completed.stderr, completed.stderr
+
+
+@pytest.mark.parametrize("value", [
+    "1.25",
+    b"1.25",
+    1 + 2j,
+    np.complex64(1 + 2j),
+    C(1, 2),
+])
+def test_two_arg_object_zero_dim_preserves_type_rejection(value):
+  nested = np.empty((), dtype=object)
+  nested[()] = np.asarray(value, dtype=object)
+  for arg in (value, np.asarray(value, dtype=object), nested):
+    with pytest.raises(TypeError):
+      C(arg, 0)
+    with pytest.raises(TypeError):
+      C(0, arg)
+
+
+@pytest.mark.parametrize("protocol", ["float", "index"])
+def test_two_arg_imag_is_read_after_real_protocol(protocol):
+  if protocol == "index" and sys.version_info < (3, 8):
+    pytest.skip("Python 3.7 does not accept __index__ for real conversion")
+  imag = np.array(2.0)
+  if protocol == "float":
+
+    class Real:
+
+      def __float__(self):
+        imag[()] = 3.0
+        return 1.25
+
+    expected = C(1.25, 3.0)
+  else:
+
+    class Real:
+
+      def __index__(self):
+        imag[()] = 3.0
+        return 1
+
+    expected = C(1, 3.0)
+  assert C(Real(), imag) == expected
+
+
+def test_two_arg_imag_type_change_is_rejected():
+  imag = np.array(2.0)
+
+  class Real:
+
+    def __float__(self):
+      imag[()] = 1 + 2j
+      return 1.25
+
+  with pytest.raises(TypeError):
+    C(Real(), imag)
+
+
 def test_wide_conversions_do_not_double_round():
   eps = float(np.finfo(np.float16).eps)
   midpoint = 1 + eps / 2
@@ -112,6 +207,26 @@ def test_wide_conversions_do_not_double_round():
   assert C(below, above) == C(1, 1 + eps)
   x = np.array([complex(below, above)], dtype=np.complex128)
   assert x.astype(C)[0] == C(1, 1 + eps)
+
+
+def test_custom_scalar_conversions_preserve_dtype_refcounts():
+  assert C(ed.float8_e8m0(0.5)) == C(0.5)
+  C(ed.float8_e8m0(1))
+  double_dtype = np.dtype(np.float64)
+  before = sys.getrefcount(double_dtype)
+  for _ in range(8):
+    C(ed.float8_e8m0(1))
+  assert sys.getrefcount(double_dtype) == before
+
+  opaque = ed.hifloat4_scale(1)
+  with pytest.raises((TypeError, ValueError)):
+    C(opaque)
+  scale_dtype = np.dtype(ed.hifloat4_scale)
+  before = sys.getrefcount(scale_dtype)
+  for _ in range(8):
+    with pytest.raises((TypeError, ValueError)):
+      C(opaque)
+  assert sys.getrefcount(scale_dtype) == before
 
 
 def test_real_imag_native_strided_and_byteswapped():
@@ -124,6 +239,8 @@ def test_real_imag_native_strided_and_byteswapped():
         ed.real(x).astype(np.float32), x.astype(np.complex64).real)
     np.testing.assert_array_equal(
         ed.imag(x).astype(np.float32), x.astype(np.complex64).imag)
+    assert np.shares_memory(ed.real(x), x)
+    assert np.shares_memory(ed.imag(x), x)
 
 
 def test_real_imag_are_writable_views():
@@ -131,6 +248,95 @@ def test_real_imag_are_writable_views():
   ed.real(x)[...] = [5, 7]
   ed.imag(x)[...] = [6, 8]
   _assert_same_complex(x, [5 + 6j, 7 + 8j])
+
+
+def test_real_imag_external_noncontiguous_buffer():
+  raw = bytearray(20)
+  x = np.ndarray((2,), dtype=C, buffer=raw, offset=4, strides=(8,))
+  x[:] = [1 + 2j, 3 + 4j]
+  assert np.shares_memory(ed.real(x), x)
+  assert np.shares_memory(ed.imag(x), x)
+  np.testing.assert_array_equal(ed.real(x), [1, 3])
+  np.testing.assert_array_equal(ed.imag(x), [2, 4])
+  ed.imag(x)[...] = [6, 8]
+  _assert_same_complex(x, [1 + 6j, 3 + 8j])
+
+
+def test_real_imag_owning_noncontiguous_storage():
+  x = np.ndarray((2,), dtype=C, strides=(0,))
+  x[...] = 1 + 2j
+  assert ed.real(x).strides == (0,)
+  assert ed.imag(x).strides == (0,)
+  np.testing.assert_array_equal(ed.real(x), [1, 1])
+  np.testing.assert_array_equal(ed.imag(x), [2, 2])
+
+
+def test_real_imag_preserve_subclass_and_writeability():
+  class SubArray(np.ndarray):
+
+    def getfield(self, dtype, offset=0):
+      raise AssertionError("component extraction must not dispatch to getfield")
+
+  x = np.array([1 + 2j, 3 + 4j], dtype=C).view(SubArray)
+  assert type(ed.real(x)) is SubArray
+  assert type(ed.imag(x[::-1])) is SubArray
+
+  root = np.array([1 + 2j, 3 + 4j], dtype=C)
+  x = root[:]
+  root.flags.writeable = False
+  assert x.flags.writeable
+  assert ed.real(x).flags.writeable
+  assert ed.imag(x).flags.writeable
+  ed.real(x)[...] = [5, 7]
+  _assert_same_complex(x, [5 + 2j, 7 + 4j])
+
+  x.flags.writeable = False
+  assert not ed.real(x).flags.writeable
+  assert not ed.imag(x).flags.writeable
+  with pytest.raises(ValueError):
+    ed.imag(x)[...] = 0
+
+
+def test_real_imag_masked_array_matches_native_state_semantics():
+  x = np.ma.array(
+      np.array([1 + 2j, 3 + 4j], dtype=C), mask=[False, True],
+      fill_value=7 + 8j)
+  x.harden_mask()
+  real = ed.real(x)
+  native = np.ma.array(
+      np.array([1 + 2j, 3 + 4j], dtype=np.complex64),
+      mask=[False, True], fill_value=7 + 8j)
+  assert real.fill_value == native.real.fill_value
+
+  real[1] = 9
+  assert real[1] == 9
+  assert x.data[1] == C(9 + 4j)
+  assert x.mask[1]
+
+  for value in (np.ma.array(np.array(1 + 2j, dtype=C)),
+                np.ma.array(np.array([1 + 2j], dtype=C)),
+                np.ma.array(np.array([], dtype=C))):
+    assert ed.real(value).mask is np.ma.nomask
+    assert ed.imag(value).mask is np.ma.nomask
+
+
+def test_real_imag_masked_array_copies_mask_but_not_data():
+  x = np.ma.array(np.array([1 + 2j, 3 + 4j], dtype=C), mask=[False, True])
+  real = ed.real(x)
+  imag = ed.imag(x)
+  for component in (real, imag):
+    assert isinstance(component, np.ma.MaskedArray)
+    assert np.shares_memory(component, x)
+    assert not np.shares_memory(component.mask, x.mask)
+  np.testing.assert_array_equal(np.asarray(real), [1, 3])
+  np.testing.assert_array_equal(np.asarray(imag), [2, 4])
+
+  real.mask[0] = True
+  assert not x.mask[0]
+  assert not imag.mask[0]
+  x.mask[1] = False
+  assert real.mask[1]
+  assert imag.mask[1]
 
 
 @pytest.mark.parametrize("dtype", [
@@ -640,11 +846,27 @@ def test_constructor_array_bytes_and_two_arg_byteorder():
   assert C(real, imag) == C(1.5, -2.5)
 
 
+def test_two_arg_longdouble_zero_dim_matches_scalar_rounding():
+  if np.finfo(np.longdouble).nmant <= 52:
+    pytest.skip("long double has no extra precision beyond float64")
+  one = np.longdouble(1)
+  two = np.longdouble(2)
+  value = one + two**-11 + two**-60
+  for arg in (np.asarray(value), np.asarray(value, dtype=object)):
+    assert C(arg, 0) == C(value, 0)
+    assert C(0, arg) == C(0, value)
+
+
 def test_clongdouble_scalar_conversion_does_not_double_round():
   if np.finfo(np.longdouble).nmant <= 52:
     pytest.skip("long double has no extra precision beyond float64")
-  z = (1 + 2**-11 - 2**-60) + (1 + 2**-11 + 2**-60) * 1j
-  z = np.clongdouble(z)
+  one = np.longdouble(1)
+  two = np.longdouble(2)
+  real = one + two**-11 - two**-60
+  imag = one + two**-11 + two**-60
+  z = np.clongdouble(real) + np.clongdouble(1j) * np.clongdouble(imag)
+  expected = C(1, 1 + float(np.finfo(np.float16).eps))
+  assert C(z) == expected
   assert C(z) == np.array([z], dtype=C)[()]
 
 

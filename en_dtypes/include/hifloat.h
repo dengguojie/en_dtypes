@@ -607,7 +607,7 @@ constexpr inline bool(isfinite)(const hifloat8& a) {
   return !isnan(a) && !isinf(a);
 }
 
-std::ostream& operator<<(std::ostream& os, const hifloat8& f) {
+inline std::ostream& operator<<(std::ostream& os, const hifloat8& f) {
   os << static_cast<float>(f);
   return os;
 }

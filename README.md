@@ -21,7 +21,7 @@ See below for specifications of these number formats.
 
 ## Installation
 
-The `en_dtypes` package is tested with Python versions 3.7-3.12, and can be installed with the following command:
+The `en_dtypes` package is tested with Python versions 3.7-3.14, and can be installed with the following command:
 ```
 pip3 install en-dtypes
 ```
@@ -255,6 +255,13 @@ np.nansum(x64)
 buffer, promotion, and high-level APIs may still require an explicit cast to
 `complex64` or `complex128`. `bcomplex32` and DLPack registration are not
 included.
+
+## C++ headers
+
+Wheels include C++ headers under `en_dtypes/include`. These headers are not
+standalone: C++ integrations must also provide the Eigen headers at compile
+time. Add your Eigen installation's include directory to the compiler include
+path; the source tree uses `third_party/eigen`.
 
 ## License
 

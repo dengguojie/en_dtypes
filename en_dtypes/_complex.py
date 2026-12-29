@@ -26,7 +26,14 @@ def _complex32_component_view(x, index):
   component_dtype = np.dtype(np.float16)
   if x.dtype.byteorder in ("<", ">"):
     component_dtype = component_dtype.newbyteorder(x.dtype.byteorder)
-  return x[..., None].view(component_dtype)[..., index]
+  masked = isinstance(x, np.ma.MaskedArray)
+  result = np.ndarray.getfield(
+      np.asarray(x) if masked else x, component_dtype,
+      index * component_dtype.itemsize)
+  if masked:
+    result = result.view(type(x))
+    result.__setmask__(np.ma.getmask(x))
+  return result
 
 
 def real(x):
