@@ -880,7 +880,9 @@ inline int ResolveWithBooleanLogicalLoop(
   if (!bool_type_tup) {
     return -1;
   }
-  return original(ufunc, casting, operands, bool_type_tup.get(), out_dtypes);
+  return original(ufunc,
+                  casting == NPY_NO_CASTING ? casting : NPY_UNSAFE_CASTING,
+                  operands, bool_type_tup.get(), out_dtypes);
 }
 
 inline int ResolveExactMixedLogicalLoop(

@@ -26,7 +26,7 @@ def _complex32_component_view(x, index):
   component_dtype = np.dtype(np.float16)
   if x.dtype.byteorder in ("<", ">"):
     component_dtype = component_dtype.newbyteorder(x.dtype.byteorder)
-  return x[..., None].view(component_dtype)[..., index]
+  return x[..., None].view(np.uint8).view(component_dtype)[..., index]
 
 
 def real(x):
